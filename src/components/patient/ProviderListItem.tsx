@@ -14,6 +14,10 @@ export interface Provider {
   rating: number;
   reviewCount: number;
   isAvailable: boolean;
+  coordinates?: {
+    latitude: number;
+    longitude: number;
+  };
 }
 
 interface ProviderListItemProps {

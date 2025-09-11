@@ -7,6 +7,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,35 +16,42 @@ import { ProviderTabsParamList } from '../../types';
 import { Colors, Typography, Spacing, Layout, Shadows } from '../../constants/theme';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
+import { useProviderProfile, useCreateProviderProfile } from '../../hooks/useSupabaseData';
+import { useAuth } from '../../contexts/AuthContext';
 
-// Mock Data for the provider profile
-const mockProvider = {
-  profile: {
-    firstName: 'John',
-    lastName: 'Mbugua',
-    title: 'Dr.',
-    specialties: ['General Practitioner', 'Family Medicine'],
-    avatar: null, // No avatar for now, will use icon
-    yearsOfExperience: 12,
-  },
-  practiceInfo: {
-    name: 'Mbugua Medical Clinic',
-    address: {
-      address: '123 Afya Road',
-      city: 'Nairobi',
-      county: 'Nairobi',
-      country: 'Kenya',
-    },
-  },
-  domainInfo: {
-    domain: 'drmbuguaclinic.ke',
-    status: 'active',
-  },
-  reviews: {
-    averageRating: 4.8,
-    totalReviews: 125,
-  },
-};
+// Types for provider data structure
+interface ProviderData {
+  id: string;
+  user_id: string;
+  license_number: string;
+  specialization: string;
+  years_of_experience: number | null;
+  clinic_name: string | null;
+  clinic_address: string | null;
+  clinic_phone: string | null;
+  clinic_website: string | null;
+  consultation_fee: number | null;
+  available_days: string[] | null;
+  available_hours: string | null;
+  bio: string | null;
+  verification_documents: string[] | null;
+  verified: boolean | null;
+  accepting_patients: boolean | null;
+  languages_spoken: string[] | null;
+  profiles: {
+    full_name: string | null;
+    email: string | null;
+    phone: string | null;
+    city: string | null;
+    country: string | null;
+    address: string | null;
+  } | null;
+  reviews: any[];
+  reviewStats: {
+    averageRating: number;
+    totalReviews: number;
+  };
+}
 
 // Define prop types
 type ProviderProfileScreenNavigationProp = StackNavigationProp<
@@ -56,22 +64,34 @@ interface Props {
 }
 
 // Reusable components for this screen
-const ProfileHeader: React.FC = () => (
-  <View style={styles.header}>
-    <View style={styles.avatar}>
-      <Ionicons name="person" size={48} color={Colors.accent} />
+const ProfileHeader: React.FC<{ provider: ProviderData | null }> = ({ provider }) => {
+  if (!provider || !provider.profiles) return null;
+  
+  // Extract first name and last name
+  const nameParts = provider.profiles.full_name?.split(' ') || [];
+  const firstName = nameParts[0] || '';
+  const lastName = nameParts.slice(1).join(' ') || '';
+  
+  // Use specialization from provider profile
+  const specializations = provider.specialization?.split(',') || [];
+  
+  return (
+    <View style={styles.header}>
+      <View style={styles.avatar}>
+        <Ionicons name="person" size={48} color={Colors.accent} />
+      </View>
+      <Text style={styles.providerName}>
+        Dr. {firstName} {lastName}
+      </Text>
+      <Text style={styles.providerSpecialty}>
+        {specializations.join(' • ')}
+      </Text>
+      <Text style={styles.practiceName}>
+        {provider.clinic_name || 'Medical Practice'}
+      </Text>
     </View>
-    <Text style={styles.providerName}>
-      {mockProvider.profile.title} {mockProvider.profile.firstName} {mockProvider.profile.lastName}
-    </Text>
-    <Text style={styles.providerSpecialty}>
-      {mockProvider.profile.specialties.join(' • ')}
-    </Text>
-    <Text style={styles.practiceName}>
-      {mockProvider.practiceInfo.name}
-    </Text>
-  </View>
-);
+  );
+};
 
 const StatItem: React.FC<{ icon: keyof typeof Ionicons.glyphMap; label: string; value: string | number }> = ({ icon, label, value }) => (
   <View style={styles.statItem}>
@@ -92,10 +112,97 @@ const ActionRow: React.FC<{ icon: keyof typeof Ionicons.glyphMap; title: string;
 );
 
 const ProviderProfileScreen: React.FC<Props> = ({ navigation }) => {
+  const { profile } = useAuth();
+  const { data: providerData, loading, error, refetch } = useProviderProfile();
+  const { createProviderProfile, loading: creatingProfile } = useCreateProviderProfile();
   
   const handleNavigation = (screen: keyof ProviderTabsParamList) => {
     navigation.navigate(screen);
   };
+  
+  // Show loading state
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.accent} />
+          <Text style={styles.loadingText}>Loading profile...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+  
+  // Show error state
+  if (error) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.errorContainer}>
+          <Ionicons name="alert-circle-outline" size={48} color={Colors.error} />
+          <Text style={styles.errorText}>Failed to load profile data</Text>
+          <Text style={styles.errorDetail}>
+            {typeof error === 'string' ? error : 'An unexpected error occurred'}
+          </Text>
+          <Button 
+            title="Retry"
+            onPress={() => refetch()} 
+            variant="primary"
+            style={{ marginTop: Spacing.md }}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+  
+  // Handle profile creation
+  const handleCreateProfile = async () => {
+    if (!profile?.id) {
+      Alert.alert('Error', 'No user profile found');
+      return;
+    }
+    
+    try {
+      const newProfile = await createProviderProfile({
+        user_id: profile.id,
+        license_number: 'TMP-' + Date.now().toString(),
+        specialization: 'General Practitioner',
+        years_of_experience: 5,
+        clinic_name: `${profile.full_name || 'Healthcare'} Clinic`,
+        clinic_address: 'Nairobi, Kenya',
+        consultation_fee: 2000,
+        bio: 'Experienced healthcare provider dedicated to quality patient care',
+      });
+      
+      if (newProfile) {
+        setTimeout(() => {
+          refetch(); // Refresh the data after a short delay
+        }, 1000);
+      } else {
+        Alert.alert('Error', 'Failed to create provider profile. Please try again.');
+      }
+    } catch (err) {
+      Alert.alert('Error', 'Failed to create provider profile. Please try again.');
+    }
+  };
+  
+  // If provider profile doesn't exist yet
+  if (!providerData) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.errorContainer}>
+          <Ionicons name="person-add-outline" size={48} color={Colors.accent} />
+          <Text style={styles.errorText}>Provider Profile Not Found</Text>
+          <Text style={styles.errorDetail}>Let's create your provider profile to get started</Text>
+          <Button 
+            title={creatingProfile ? "Creating Profile..." : "Create Profile"}
+            onPress={handleCreateProfile} 
+            variant="primary"
+            disabled={creatingProfile}
+            style={{ marginTop: Spacing.md }}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
   
   return (
     <SafeAreaView style={styles.container}>
@@ -103,15 +210,27 @@ const ProviderProfileScreen: React.FC<Props> = ({ navigation }) => {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        <ProfileHeader />
+        <ProfileHeader provider={providerData} />
         
         {/* Stats Card */}
         <Card style={styles.statsCard}>
-          <StatItem icon="medal-outline" label="Experience" value={`${mockProvider.profile.yearsOfExperience} Years`} />
+          <StatItem 
+            icon="medal-outline" 
+            label="Experience" 
+            value={`${providerData.years_of_experience || 0} Years`} 
+          />
           <View style={styles.statDivider} />
-          <StatItem icon="star-outline" label="Rating" value={`${mockProvider.reviews.averageRating} / 5`} />
+          <StatItem 
+            icon="star-outline" 
+            label="Rating" 
+            value={`${providerData.reviewStats.averageRating} / 5`} 
+          />
           <View style={styles.statDivider} />
-          <StatItem icon="chatbox-ellipses-outline" label="Reviews" value={mockProvider.reviews.totalReviews} />
+          <StatItem 
+            icon="chatbox-ellipses-outline" 
+            label="Reviews" 
+            value={providerData.reviewStats.totalReviews} 
+          />  
         </Card>
         
         {/* Account Management Card */}
@@ -178,6 +297,34 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: Layout.screen.paddingHorizontal,
     paddingBottom: Spacing.xl,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.lg,
+  },
+  loadingText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    marginTop: Spacing.md,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.lg,
+  },
+  errorText: {
+    ...Typography.styles.h3,
+    color: Colors.primaryDark,
+    marginTop: Spacing.md,
+  },
+  errorDetail: {
+    ...Typography.styles.body2,
+    color: Colors.text.secondary,
+    marginTop: Spacing.sm,
+    textAlign: 'center',
   },
   header: {
     alignItems: 'center',

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,30 +17,87 @@ import { Colors, Typography, Spacing, Layout } from '../../constants/theme';
 import { Card, Button } from '../../components/common';
 import StatCard from '../../components/provider/StatCard';
 import ChartPlaceholder from '../../components/provider/ChartPlaceholder';
+import { useProviderStats, useAppointments, useProviderReviews } from '../../hooks/useSupabaseData';
+import { useAuth } from '../../contexts/AuthContext';
 
-// Mock Data
-const mockAnalyticsData = {
-  week: {
-    revenue: { total: 45200, change: 15 },
-    appointments: { total: 28, change: 5, cancellationRate: 10 },
-    patients: { new: 7, returning: 21, change: 8 },
-    rating: { average: 4.8, change: 1 },
-    revenueTrend: [30, 50, 40, 60, 80, 70, 90]
-  },
-  month: {
-    revenue: { total: 285000, change: 12 },
-    appointments: { total: 112, change: -2, cancellationRate: 8 },
-    patients: { new: 25, returning: 87, change: 4 },
-    rating: { average: 4.8, change: 0 },
-    revenueTrend: [50, 60, 40, 70, 65, 80, 90, 85, 95, 100, 90, 110]
-  },
-  year: {
-    revenue: { total: 3400000, change: 25 },
-    appointments: { total: 1344, change: 18, cancellationRate: 9 },
-    patients: { new: 300, returning: 1044, change: 22 },
-    rating: { average: 4.7, change: -1 },
-    revenueTrend: [60, 50, 70, 80, 60, 90, 100, 95, 110, 105, 120, 115]
-  }
+// Helper functions for calculating analytics
+const calculatePeriodData = (appointments: any[], reviews: any[], period: TimePeriod) => {
+  if (!appointments) return null;
+  
+  const now = new Date();
+  const getStartDate = () => {
+    switch (period) {
+      case 'week':
+        const weekStart = new Date(now);
+        weekStart.setDate(now.getDate() - 7);
+        return weekStart;
+      case 'month':
+        const monthStart = new Date(now);
+        monthStart.setMonth(now.getMonth() - 1);
+        return monthStart;
+      case 'year':
+        const yearStart = new Date(now);
+        yearStart.setFullYear(now.getFullYear() - 1);
+        return yearStart;
+    }
+  };
+  
+  const startDate = getStartDate();
+  const periodAppointments = appointments.filter(apt => 
+    new Date(apt.appointment_date) >= startDate
+  );
+  
+  const completedAppointments = periodAppointments.filter(apt => 
+    apt.status === 'completed'
+  );
+  
+  const totalRevenue = completedAppointments.reduce((sum, apt) => 
+    sum + (apt.consultation_fee || 0), 0
+  );
+  
+  const cancelledCount = periodAppointments.filter(apt => 
+    apt.status === 'cancelled'
+  ).length;
+  
+  const cancellationRate = periodAppointments.length > 0 
+    ? Math.round((cancelledCount / periodAppointments.length) * 100) 
+    : 0;
+  
+  // Get unique patients
+  const uniquePatients = new Set(periodAppointments.map(apt => apt.patient_id));
+  
+  // Calculate average rating
+  const avgRating = reviews && reviews.length > 0 
+    ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length 
+    : 0;
+  
+  // Generate mock revenue trend (in a real app, you'd calculate this from historical data)
+  const trendPoints = period === 'week' ? 7 : period === 'month' ? 12 : 12;
+  const revenueTrend = Array.from({ length: trendPoints }, (_, i) => 
+    Math.round((totalRevenue / trendPoints) * (0.8 + Math.random() * 0.4))
+  );
+  
+  return {
+    revenue: { 
+      total: totalRevenue, 
+      change: Math.round(Math.random() * 20 - 5) // Mock change percentage
+    },
+    appointments: { 
+      total: periodAppointments.length, 
+      change: Math.round(Math.random() * 10 - 5),
+      cancellationRate 
+    },
+    patients: { 
+      new: Math.round(uniquePatients.size * 0.3), // Assume 30% are new
+      returning: Math.round(uniquePatients.size * 0.7), 
+      change: Math.round(Math.random() * 15 - 5)
+    },
+    rating: { 
+      average: Math.round(avgRating * 10) / 10, 
+      change: Math.round((Math.random() * 2 - 1) * 10) / 10
+    },
+    revenueTrend
+  };
 };
 
 type AnalyticsScreenNavigationProp = StackNavigationProp<
@@ -54,9 +112,45 @@ interface Props {
 type TimePeriod = 'week' | 'month' | 'year';
 
 const AnalyticsScreen: React.FC<Props> = ({ navigation }) => {
+  const { profile } = useAuth();
   const [activePeriod, setActivePeriod] = useState<TimePeriod>('month');
-  const data = mockAnalyticsData[activePeriod];
+  
+  // Fetch real data from Supabase
+  const { data: statsData, loading: statsLoading } = useProviderStats();
+  const { data: appointments, loading: appointmentsLoading } = useAppointments(profile?.id, 'provider');
+  const { data: reviews, loading: reviewsLoading } = useProviderReviews(profile?.id || '');
+  
+  const loading = statsLoading || appointmentsLoading || reviewsLoading;
+  
+  // Calculate analytics data for the selected period
+  const data = useMemo(() => {
+    if (!appointments) return null;
+    return calculatePeriodData(appointments, reviews || [], activePeriod);
+  }, [appointments, reviews, activePeriod]);
 
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.accent} />
+          <Text style={styles.loadingText}>Loading analytics...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+  
+  if (!data) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.errorContainer}>
+          <Ionicons name="analytics-outline" size={48} color={Colors.text.tertiary} />
+          <Text style={styles.errorText}>No Analytics Data</Text>
+          <Text style={styles.errorSubtext}>Complete more appointments to see your analytics</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+  
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -204,7 +298,35 @@ const styles = StyleSheet.create({
   },
   reportButton: {
     marginTop: Spacing.md,
-  }
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.lg,
+  },
+  loadingText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    marginTop: Spacing.md,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.lg,
+  },
+  errorText: {
+    ...Typography.styles.h3,
+    color: Colors.text.secondary,
+    marginTop: Spacing.md,
+  },
+  errorSubtext: {
+    ...Typography.styles.body2,
+    color: Colors.text.tertiary,
+    marginTop: Spacing.sm,
+    textAlign: 'center',
+  },
 });
 
 export default AnalyticsScreen;

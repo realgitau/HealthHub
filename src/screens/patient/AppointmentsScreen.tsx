@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   ScrollView,
   TouchableOpacity,
   FlatList,
+  ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,45 +16,23 @@ import { PatientTabsParamList } from '../../types';
 import { Colors, Typography, Spacing, Layout } from '../../constants/theme';
 import AppointmentCard from '../../components/patient/AppointmentCard';
 import Button from '../../components/common/Button';
+import { useAppointments } from '../../hooks/useSupabaseData';
+import type { AppointmentWithDetails } from '../../types/supabase';
 
-// Mock Data
-const mockUpcomingAppointments = [
-  {
-    id: '1',
-    provider: { name: 'Dr. Jane Wanjiku', specialty: 'General Practitioner' },
-    date: '2025-09-15',
-    time: '2:30 PM',
-    type: 'Consultation',
-    status: 'confirmed',
+// Transform Supabase appointment data to match component interface
+const transformAppointment = (appointment: AppointmentWithDetails) => ({
+  id: appointment.id,
+  provider: {
+    name: appointment.provider_profiles?.profiles?.full_name || 'Healthcare Provider',
+    specialty: appointment.provider_profiles?.specialization || 'General Practice',
   },
-  {
-    id: '2',
-    provider: { name: 'Nairobi Dental Clinic', specialty: 'Dentist' },
-    date: '2025-09-22',
-    time: '11:00 AM',
-    type: 'Check-up',
-    status: 'confirmed',
-  },
-];
-
-const mockPastAppointments = [
-  {
-    id: '3',
-    provider: { name: 'Dr. John Mbugua', specialty: 'Cardiologist' },
-    date: '2025-08-20',
-    time: '09:00 AM',
-    type: 'Follow-up',
-    status: 'completed',
-  },
-  {
-    id: '4',
-    provider: { name: 'Dr. Jane Wanjiku', specialty: 'General Practitioner' },
-    date: '2025-07-11',
-    time: '10:00 AM',
-    type: 'Consultation',
-    status: 'cancelled',
-  },
-];
+  date: appointment.appointment_date,
+  time: appointment.appointment_time,
+  type: appointment.reason_for_visit || 'Consultation',
+  status: appointment.status,
+  location: appointment.provider_profiles?.clinic_name || 'Clinic',
+  address: appointment.provider_profiles?.profiles?.city || 'Nairobi',
+});
 
 
 type AppointmentsScreenNavigationProp = StackNavigationProp<
@@ -69,8 +48,30 @@ type ActiveTab = 'upcoming' | 'past';
 
 const AppointmentsScreen: React.FC<Props> = ({ navigation }) => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('upcoming');
-
-  const data = activeTab === 'upcoming' ? mockUpcomingAppointments : mockPastAppointments;
+  
+  // Fetch all appointments from Supabase
+  const { data: allAppointments, loading, error } = useAppointments();
+  
+  // Separate upcoming and past appointments
+  const { upcomingAppointments, pastAppointments } = useMemo(() => {
+    if (!allAppointments) return { upcomingAppointments: [], pastAppointments: [] };
+    
+    const today = new Date().toISOString().split('T')[0];
+    
+    const upcoming = allAppointments
+      .filter(apt => apt.appointment_date >= today && ['scheduled', 'confirmed'].includes(apt.status))
+      .map(transformAppointment)
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    
+    const past = allAppointments
+      .filter(apt => apt.appointment_date < today || ['completed', 'cancelled', 'no_show'].includes(apt.status))
+      .map(transformAppointment)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    
+    return { upcomingAppointments: upcoming, pastAppointments: past };
+  }, [allAppointments]);
+  
+  const data = activeTab === 'upcoming' ? upcomingAppointments : pastAppointments;
 
   const renderEmptyState = () => (
     <View style={styles.emptyContainer}>
@@ -104,7 +105,7 @@ const AppointmentsScreen: React.FC<Props> = ({ navigation }) => {
             onPress={() => setActiveTab('upcoming')}
           >
             <Text style={[styles.segmentText, activeTab === 'upcoming' && styles.activeText]}>
-              Upcoming ({mockUpcomingAppointments.length})
+              Upcoming ({upcomingAppointments.length})
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -112,24 +113,37 @@ const AppointmentsScreen: React.FC<Props> = ({ navigation }) => {
             onPress={() => setActiveTab('past')}
           >
             <Text style={[styles.segmentText, activeTab === 'past' && styles.activeText]}>
-              Past ({mockPastAppointments.length})
+              Past ({pastAppointments.length})
             </Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      <FlatList
-        data={data}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <AppointmentCard
-            appointment={item}
-            isUpcoming={activeTab === 'upcoming'}
-          />
-        )}
-        contentContainerStyle={styles.listContent}
-        ListEmptyComponent={renderEmptyState}
-      />
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.accent} />
+          <Text style={styles.loadingText}>Loading appointments...</Text>
+        </View>
+      ) : error ? (
+        <View style={styles.errorContainer}>
+          <Ionicons name="alert-circle" size={48} color={Colors.error} />
+          <Text style={styles.errorText}>Failed to load appointments</Text>
+          <Text style={styles.errorSubtext}>{error}</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={data}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <AppointmentCard
+              appointment={item}
+              isUpcoming={activeTab === 'upcoming'}
+            />
+          )}
+          contentContainerStyle={styles.listContent}
+          ListEmptyComponent={renderEmptyState}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -189,7 +203,38 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     textAlign: 'center',
     marginTop: Spacing.sm,
-  }
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: Spacing.xl,
+  },
+  loadingText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    marginTop: Spacing.sm,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: Spacing.xl,
+    paddingHorizontal: Layout.screen.paddingHorizontal,
+  },
+  errorText: {
+    ...Typography.styles.body1,
+    color: Colors.error,
+    fontWeight: '600',
+    marginTop: Spacing.sm,
+    textAlign: 'center',
+  },
+  errorSubtext: {
+    ...Typography.styles.caption,
+    color: Colors.text.secondary,
+    marginTop: Spacing.xs,
+    textAlign: 'center',
+  },
 });
 
 export default AppointmentsScreen;

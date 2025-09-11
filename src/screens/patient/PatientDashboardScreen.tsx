@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   Dimensions,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,6 +18,8 @@ import { PatientTabsParamList } from '../../types';
 import { Colors, Typography, Spacing, Layout, Shadows } from '../../constants/theme';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
+import { useAuth } from '../../contexts/AuthContext';
+import { useUpcomingAppointments, useNotifications } from '../../hooks/useSupabaseData';
 
 type PatientDashboardScreenNavigationProp = StackNavigationProp<
   PatientTabsParamList,
@@ -30,8 +33,16 @@ interface Props {
 const { width: screenWidth } = Dimensions.get('window');
 
 const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
+  const { profile } = useAuth();
   const [currentLocation, setCurrentLocation] = useState('Nairobi, Kenya');
   const [weatherTemp, setWeatherTemp] = useState(24);
+
+  // Fetch live data from Supabase
+  const { data: upcomingAppointments, loading: appointmentsLoading, error: appointmentsError } = useUpcomingAppointments();
+  const { data: notifications, loading: notificationsLoading } = useNotifications();
+
+  // Get the next upcoming appointment
+  const nextAppointment = upcomingAppointments?.[0] || null;
 
   const quickActions = [
     {
@@ -70,13 +81,20 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
     },
   ];
 
-  const upcomingAppointment = {
-    providerName: 'Dr. Jane Wanjiku',
-    specialty: 'General Practitioner',
-    date: 'Today',
-    time: '2:30 PM',
-    location: 'Nairobi Hospital',
-    distance: '2.5 km away',
+  // Format next appointment for display
+  const formatAppointmentDate = (dateStr: string) => {
+    const appointmentDate = new Date(dateStr);
+    const today = new Date();
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    if (appointmentDate.toDateString() === today.toDateString()) {
+      return 'Today';
+    } else if (appointmentDate.toDateString() === tomorrow.toDateString()) {
+      return 'Tomorrow';
+    } else {
+      return appointmentDate.toLocaleDateString();
+    }
   };
 
   const healthTips = [
@@ -103,10 +121,14 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
     },
   ];
 
-  const recentActivity = [
-    { id: 1, action: 'Searched for cardiologists', time: '2 hours ago' },
-    { id: 2, action: 'Viewed Dr. John Mbugua\'s profile', time: '1 day ago' },
-    { id: 3, action: 'Cancelled appointment', time: '3 days ago' },
+  // Format recent notifications as activity
+  const recentActivity = notifications?.slice(0, 3).map(notification => ({
+    id: notification.id,
+    action: notification.message,
+    time: new Date(notification.created_at).toLocaleDateString(),
+  })) || [
+    { id: '1', action: 'Welcome to HealthHub!', time: 'Today' },
+    { id: '2', action: 'Complete your profile for better recommendations', time: 'Today' },
   ];
 
   return (
@@ -202,58 +224,95 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
             />
           </View>
           
-          <Card style={styles.appointmentCard} shadow="md">
-            <View style={styles.appointmentHeader}>
-              <View style={styles.providerInfo}>
-                <View style={styles.providerAvatar}>
-                  <Ionicons name="person" size={24} color={Colors.accent} />
+          {appointmentsLoading ? (
+            <Card style={styles.appointmentCard} shadow="md">
+              <View style={{ alignItems: 'center', padding: Spacing.lg }}>
+                <ActivityIndicator size="large" color={Colors.accent} />
+                <Text style={styles.loadingText}>Loading appointments...</Text>
+              </View>
+            </Card>
+          ) : appointmentsError ? (
+            <Card style={styles.appointmentCard} shadow="md">
+              <View style={{ alignItems: 'center', padding: Spacing.lg }}>
+                <Ionicons name="alert-circle" size={48} color={Colors.error} />
+                <Text style={styles.errorText}>Failed to load appointments</Text>
+                <Text style={styles.errorSubtext}>{appointmentsError}</Text>
+              </View>
+            </Card>
+          ) : nextAppointment ? (
+            <Card style={styles.appointmentCard} shadow="md">
+              <View style={styles.appointmentHeader}>
+                <View style={styles.providerInfo}>
+                  <View style={styles.providerAvatar}>
+                    <Ionicons name="person" size={24} color={Colors.accent} />
+                  </View>
+                  <View style={styles.providerDetails}>
+                    <Text style={styles.providerName}>
+                      {nextAppointment.provider_profiles?.profiles?.full_name || 'Healthcare Provider'}
+                    </Text>
+                    <Text style={styles.providerSpecialty}>
+                      {nextAppointment.provider_profiles?.specialization || 'General Practice'}
+                    </Text>
+                  </View>
                 </View>
-                <View style={styles.providerDetails}>
-                  <Text style={styles.providerName}>{upcomingAppointment.providerName}</Text>
-                  <Text style={styles.providerSpecialty}>{upcomingAppointment.specialty}</Text>
+                <View style={styles.appointmentActions}>
+                  <TouchableOpacity style={styles.actionButton}>
+                    <Ionicons name="call" size={16} color={Colors.success} />
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.actionButton}>
+                    <Ionicons name="chatbubble" size={16} color={Colors.info} />
+                  </TouchableOpacity>
                 </View>
               </View>
-              <View style={styles.appointmentActions}>
-                <TouchableOpacity style={styles.actionButton}>
-                  <Ionicons name="call" size={16} color={Colors.success} />
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.actionButton}>
-                  <Ionicons name="chatbubble" size={16} color={Colors.info} />
-                </TouchableOpacity>
-              </View>
-            </View>
 
-            <View style={styles.appointmentDetails}>
-              <View style={styles.appointmentInfo}>
-                <Ionicons name="time" size={16} color={Colors.text.secondary} />
-                <Text style={styles.appointmentText}>
-                  {upcomingAppointment.date}, {upcomingAppointment.time}
-                </Text>
+              <View style={styles.appointmentDetails}>
+                <View style={styles.appointmentInfo}>
+                  <Ionicons name="time" size={16} color={Colors.text.secondary} />
+                  <Text style={styles.appointmentText}>
+                    {formatAppointmentDate(nextAppointment.appointment_date)}, {nextAppointment.appointment_time}
+                  </Text>
+                </View>
+                <View style={styles.appointmentInfo}>
+                  <Ionicons name="location" size={16} color={Colors.text.secondary} />
+                  <Text style={styles.appointmentText}>
+                    {nextAppointment.provider_profiles?.clinic_name || 'Clinic'} • 
+                    {nextAppointment.provider_profiles?.profiles?.city || 'Nairobi'}
+                  </Text>
+                </View>
               </View>
-              <View style={styles.appointmentInfo}>
-                <Ionicons name="location" size={16} color={Colors.text.secondary} />
-                <Text style={styles.appointmentText}>
-                  {upcomingAppointment.location} • {upcomingAppointment.distance}
-                </Text>
-              </View>
-            </View>
 
-            <View style={styles.appointmentFooter}>
-              <Button
-                title="Get Directions"
-                onPress={() => Alert.alert('Directions', 'This would open maps navigation')}
-                variant="outline"
-                size="small"
-                leftIcon={<Ionicons name="navigate" size={16} color={Colors.accent} />}
-              />
-              <Button
-                title="Reschedule"
-                onPress={() => Alert.alert('Reschedule', 'Reschedule appointment options')}
-                variant="ghost"
-                size="small"
-              />
-            </View>
-          </Card>
+              <View style={styles.appointmentFooter}>
+                <Button
+                  title="Get Directions"
+                  onPress={() => Alert.alert('Directions', 'This would open maps navigation')}
+                  variant="outline"
+                  size="small"
+                  leftIcon={<Ionicons name="navigate" size={16} color={Colors.accent} />}
+                />
+                <Button
+                  title="Reschedule"
+                  onPress={() => Alert.alert('Reschedule', 'Reschedule appointment options')}
+                  variant="ghost"
+                  size="small"
+                />
+              </View>
+            </Card>
+          ) : (
+            <Card style={styles.appointmentCard} shadow="md">
+              <View style={{ alignItems: 'center', padding: Spacing.lg }}>
+                <Ionicons name="calendar-outline" size={48} color={Colors.text.tertiary} />
+                <Text style={styles.emptyText}>No upcoming appointments</Text>
+                <Text style={styles.emptySubtext}>Book an appointment to get started</Text>
+                <Button
+                  title="Find a Doctor"
+                  onPress={() => navigation.navigate('Search')}
+                  variant="primary"
+                  size="small"
+                  style={{ marginTop: Spacing.sm }}
+                />
+              </View>
+            </Card>
+          )}
         </View>
 
         {/* Health Insights */}
@@ -320,7 +379,7 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
             </Card>
             <Card style={styles.statCard}>
               <Ionicons name="calendar" size={24} color={Colors.success} />
-              <Text style={styles.statValue}>3</Text>
+              <Text style={styles.statValue}>{upcomingAppointments?.length || 0}</Text>
               <Text style={styles.statLabel}>Appointments</Text>
             </Card>
           </View>
@@ -605,6 +664,37 @@ const styles = StyleSheet.create({
   statLabel: {
     ...Typography.styles.caption,
     color: Colors.text.secondary,
+    textAlign: 'center',
+  },
+  loadingText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    marginTop: Spacing.sm,
+  },
+  errorText: {
+    ...Typography.styles.body1,
+    color: Colors.error,
+    fontWeight: '600',
+    marginTop: Spacing.sm,
+    textAlign: 'center',
+  },
+  errorSubtext: {
+    ...Typography.styles.caption,
+    color: Colors.text.secondary,
+    marginTop: Spacing.xs,
+    textAlign: 'center',
+  },
+  emptyText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    fontWeight: '600',
+    marginTop: Spacing.sm,
+    textAlign: 'center',
+  },
+  emptySubtext: {
+    ...Typography.styles.caption,
+    color: Colors.text.tertiary,
+    marginTop: Spacing.xs,
     textAlign: 'center',
   },
 });

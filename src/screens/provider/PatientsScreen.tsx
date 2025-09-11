@@ -5,7 +5,8 @@ import {
   StyleSheet,
   FlatList,
   TouchableOpacity,
-  Alert
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,18 +16,39 @@ import { ProviderTabsParamList } from '../../types';
 import { Colors, Typography, Spacing, Layout, Shadows } from '../../constants/theme';
 import SearchBar from '../../components/provider/SearchBar';
 import PatientListItem, { Patient } from '../../components/provider/PatientListItem';
+import { useAppointments } from '../../hooks/useSupabaseData';
+import { useAuth } from '../../contexts/AuthContext';
 
-// Mock Data
-const mockPatients: Patient[] = [
-  { id: '1', name: 'Sarah Wanjiku', lastVisit: '2025-09-15', hasAlerts: true },
-  { id: '2', name: 'John Mwangi', lastVisit: '2025-09-10', hasAlerts: false },
-  { id: '3', name: 'Grace Kimani', lastVisit: '2025-09-08', hasAlerts: false },
-  { id: '4', name: 'David Kariuki', lastVisit: '2025-08-22', hasAlerts: false },
-  { id: '5', name: 'Mary Njeri', lastVisit: '2025-08-15', hasAlerts: true },
-  { id: '6', name: 'Peter Omondi', lastVisit: '2025-08-01', hasAlerts: false },
-  { id: '7', name: 'Fatuma Ali', lastVisit: '2025-07-28', hasAlerts: false },
-  { id: '8', name: 'James Kamau', lastVisit: '2025-07-19', hasAlerts: false },
-];
+// Transform appointments to patient list
+const transformAppointmentsToPatients = (appointments: any[]): Patient[] => {
+  const patientMap = new Map<string, Patient>();
+  
+  appointments.forEach(appointment => {
+    const patientId = appointment.patient_id;
+    const patientName = appointment.patient?.full_name || 'Patient';
+    const appointmentDate = appointment.appointment_date;
+    
+    if (!patientMap.has(patientId)) {
+      patientMap.set(patientId, {
+        id: patientId,
+        name: patientName,
+        lastVisit: appointmentDate,
+        hasAlerts: appointment.status === 'cancelled' || appointment.status === 'no_show',
+      });
+    } else {
+      // Update with most recent visit
+      const existingPatient = patientMap.get(patientId)!;
+      if (new Date(appointmentDate) > new Date(existingPatient.lastVisit)) {
+        existingPatient.lastVisit = appointmentDate;
+        existingPatient.hasAlerts = appointment.status === 'cancelled' || appointment.status === 'no_show';
+      }
+    }
+  });
+  
+  return Array.from(patientMap.values()).sort((a, b) => 
+    new Date(b.lastVisit).getTime() - new Date(a.lastVisit).getTime()
+  );
+};
 
 type PatientsScreenNavigationProp = StackNavigationProp<
   ProviderTabsParamList,
@@ -38,17 +60,27 @@ interface Props {
 }
 
 const PatientsScreen: React.FC<Props> = ({ navigation }) => {
+  const { profile } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const insets = useSafeAreaInsets();
+  
+  // Fetch all appointments for this provider
+  const { data: appointments, loading, error } = useAppointments(profile?.id, 'provider');
+  
+  // Transform appointments to patient list
+  const allPatients = useMemo(() => {
+    if (!appointments) return [];
+    return transformAppointmentsToPatients(appointments);
+  }, [appointments]);
 
   const filteredPatients = useMemo(() => {
     if (!searchQuery) {
-      return mockPatients;
+      return allPatients;
     }
-    return mockPatients.filter(patient =>
+    return allPatients.filter(patient =>
       patient.name.toLowerCase().includes(searchQuery.toLowerCase())
     );
-  }, [searchQuery]);
+  }, [searchQuery, allPatients]);
 
   const renderEmptyState = () => (
     <View style={styles.emptyContainer}>
@@ -60,6 +92,41 @@ const PatientsScreen: React.FC<Props> = ({ navigation }) => {
     </View>
   );
 
+  if (loading) {
+    return (
+      <View style={styles.container}>
+        <SearchBar
+          searchQuery={searchQuery}
+          setSearchQuery={setSearchQuery}
+          placeholder="Search for a patient..."
+          style={{ paddingTop: insets.top }}
+        />
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.accent} />
+          <Text style={styles.loadingText}>Loading patients...</Text>
+        </View>
+      </View>
+    );
+  }
+  
+  if (error) {
+    return (
+      <View style={styles.container}>
+        <SearchBar
+          searchQuery={searchQuery}
+          setSearchQuery={setSearchQuery}
+          placeholder="Search for a patient..."
+          style={{ paddingTop: insets.top }}
+        />
+        <View style={styles.errorContainer}>
+          <Ionicons name="alert-circle" size={48} color={Colors.error} />
+          <Text style={styles.errorText}>Failed to load patients</Text>
+          <Text style={styles.errorSubtext}>{error}</Text>
+        </View>
+      </View>
+    );
+  }
+  
   return (
     <View style={styles.container}>
       <SearchBar
@@ -130,7 +197,35 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     ...Shadows.lg,
-  }
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.lg,
+  },
+  loadingText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    marginTop: Spacing.md,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.lg,
+  },
+  errorText: {
+    ...Typography.styles.h3,
+    color: Colors.error,
+    marginTop: Spacing.md,
+  },
+  errorSubtext: {
+    ...Typography.styles.body2,
+    color: Colors.text.secondary,
+    marginTop: Spacing.sm,
+    textAlign: 'center',
+  },
 });
 
 export default PatientsScreen;

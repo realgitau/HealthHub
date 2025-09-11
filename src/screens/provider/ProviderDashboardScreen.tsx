@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   Dimensions,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,6 +18,8 @@ import { ProviderTabsParamList, ProviderStackParamList } from '../../types'; // 
 import { Colors, Typography, Spacing, Layout, Shadows } from '../../constants/theme';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
+import { useAuth } from '../../contexts/AuthContext';
+import { useProviderStats, useUpcomingAppointments, useNotifications } from '../../hooks/useSupabaseData';
 
 // Correctly type the navigation prop to include stack navigator methods like .navigate()
 type ProviderDashboardScreenNavigationProp = StackNavigationProp<
@@ -31,21 +34,33 @@ interface Props {
 const { width: screenWidth } = Dimensions.get('window');
 
 const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
+  const { profile } = useAuth();
   const [currentTime, setCurrentTime] = useState(new Date());
   const [hasKeDomain, setHasKeDomain] = useState(false);
+
+  // Fetch live data from Supabase
+  const { data: statsData, loading: statsLoading } = useProviderStats();
+  const { data: upcomingAppointments, loading: appointmentsLoading } = useUpcomingAppointments();
+  const { data: notifications } = useNotifications();
+
+  // Calculate today's appointments
+  const todayAppointments = upcomingAppointments?.filter(apt => {
+    const today = new Date().toISOString().split('T')[0];
+    return apt.appointment_date === today;
+  }) || [];
 
   const kpiData = [
     {
       title: "Today's Appointments",
-      value: '8',
+      value: todayAppointments.length.toString(),
       change: '+2',
       changeType: 'positive',
       icon: 'calendar-outline',
       color: Colors.info,
     },
     {
-      title: 'New Patients',
-      value: '12',
+      title: 'Total Appointments',
+      value: statsData?.appointments?.total?.toString() || '0',
       change: '+5',
       changeType: 'positive',
       icon: 'person-add-outline',
@@ -53,7 +68,7 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
     },
     {
       title: 'Revenue (This Month)',
-      value: 'KES 285K',
+      value: `KES ${Math.round((statsData?.revenue?.thisMonth || 0) / 1000)}K`,
       change: '+12%',
       changeType: 'positive',
       icon: 'trending-up-outline',
@@ -61,7 +76,7 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
     },
     {
       title: 'Average Rating',
-      value: '4.8',
+      value: statsData?.rating?.average?.toString() || '0.0',
       change: '★',
       changeType: 'neutral',
       icon: 'star-outline',
@@ -87,11 +102,11 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
     },
     {
       title: 'Patient Messages',
-      description: '3 unread messages',
+      description: `${notifications?.filter(n => !n.is_read)?.length || 0} unread messages`,
       icon: 'chatbubbles',
       color: Colors.accent,
       onPress: () => navigation.navigate('Messages'), // <-- CORRECTED LINE
-      hasNotification: true,
+      hasNotification: (notifications?.filter(n => !n.is_read)?.length || 0) > 0,
     },
     {
       title: hasKeDomain ? 'Manage .ke Domain' : 'Get .ke Domain',
@@ -103,38 +118,25 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
     },
   ];
 
-  const todaySchedule = [
-    {
-      id: 1,
-      time: '09:00 AM',
-      patient: 'Sarah Wanjiku',
-      type: 'Consultation',
-      status: 'confirmed',
-      duration: '30 min',
-    },
-    {
-      id: 2,
-      time: '10:30 AM',
-      patient: 'John Mwangi',
-      type: 'Follow-up',
-      status: 'pending',
-      duration: '20 min',
-    },
-    {
-      id: 3,
-      time: '02:00 PM',
-      patient: 'Grace Kimani',
-      type: 'Check-up',
-      status: 'confirmed',
-      duration: '45 min',
-    },
-  ];
+  // Format today's appointments
+  const todaySchedule = todayAppointments?.map(appointment => ({
+    id: appointment.id,
+    time: appointment.appointment_time,
+    patient: appointment.patient?.full_name || 'Patient',
+    type: appointment.reason_for_visit || 'Consultation',
+    status: appointment.status,
+    duration: `${appointment.duration_minutes || 30} min`,
+  })) || [];
 
-  const recentActivity = [
-    { id: 1, action: 'New appointment booked by Mary Njeri', time: '5 min ago', type: 'appointment' },
-    { id: 2, action: 'Payment received from David Kariuki', time: '1 hour ago', type: 'payment' },
-    { id: 3, action: 'Review received: 5 stars', time: '2 hours ago', type: 'review' },
-    { id: 4, action: 'Profile viewed 15 times today', time: '3 hours ago', type: 'profile' },
+  // Format notifications as activity
+  const recentActivity = notifications?.slice(0, 4)?.map(notification => ({
+    id: notification.id,
+    action: notification.message,
+    time: new Date(notification.created_at).toLocaleString(),
+    type: notification.type.includes('appointment') ? 'appointment' : 'system',
+  })) || [
+    { id: '1', action: 'Welcome to your provider dashboard!', time: 'Today', type: 'system' },
+    { id: '2', action: 'Complete your profile to attract more patients', time: 'Today', type: 'profile' },
   ];
 
   const growthInsights = [
@@ -191,7 +193,9 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
         >
           <View style={styles.header}>
             <View style={styles.welcomeSection}>
-              <Text style={styles.welcomeText}>Good Morning, Dr. Mbugua</Text>
+              <Text style={styles.welcomeText}>
+                Good {new Date().getHours() < 12 ? 'Morning' : new Date().getHours() < 18 ? 'Afternoon' : 'Evening'}, {profile?.full_name || 'Doctor'}
+              </Text>
               <Text style={styles.dateText}>{formatTime(currentTime)}</Text>
             </View>
             
@@ -216,34 +220,41 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
         {/* KPI Cards */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Today's Overview</Text>
-          <ScrollView 
-            horizontal 
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.kpiContainer}
-          >
-            {kpiData.map((kpi, index) => (
-              <Card key={index} style={styles.kpiCard} shadow="md">
-                <View style={styles.kpiHeader}>
-                  <View style={[styles.kpiIconContainer, { backgroundColor: kpi.color + '20' }]}>
-                    <Ionicons name={kpi.icon as any} size={20} color={kpi.color} />
-                  </View>
-                  <View style={[
-                    styles.changeIndicator,
-                    { backgroundColor: kpi.changeType === 'positive' ? Colors.success + '20' : Colors.text.tertiary + '20' }
-                  ]}>
-                    <Text style={[
-                      styles.changeText,
-                      { color: kpi.changeType === 'positive' ? Colors.success : Colors.text.tertiary }
+          {statsLoading ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color={Colors.accent} />
+              <Text style={styles.loadingText}>Loading statistics...</Text>
+            </View>
+          ) : (
+            <ScrollView 
+              horizontal 
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.kpiContainer}
+            >
+              {kpiData.map((kpi, index) => (
+                <Card key={index} style={styles.kpiCard} shadow="md">
+                  <View style={styles.kpiHeader}>
+                    <View style={[styles.kpiIconContainer, { backgroundColor: kpi.color + '20' }]}>
+                      <Ionicons name={kpi.icon as any} size={20} color={kpi.color} />
+                    </View>
+                    <View style={[
+                      styles.changeIndicator,
+                      { backgroundColor: kpi.changeType === 'positive' ? Colors.success + '20' : Colors.text.tertiary + '20' }
                     ]}>
-                      {kpi.change}
-                    </Text>
+                      <Text style={[
+                        styles.changeText,
+                        { color: kpi.changeType === 'positive' ? Colors.success : Colors.text.tertiary }
+                      ]}>
+                        {kpi.change}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-                <Text style={styles.kpiValue}>{kpi.value}</Text>
-                <Text style={styles.kpiTitle}>{kpi.title}</Text>
-              </Card>
-            ))}
-          </ScrollView>
+                  <Text style={styles.kpiValue}>{kpi.value}</Text>
+                  <Text style={styles.kpiTitle}>{kpi.title}</Text>
+                </Card>
+              ))}
+            </ScrollView>
+          )}
         </View>
 
         {/* Quick Actions */}
@@ -270,7 +281,9 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
                   </View>
                   {action.hasNotification && (
                     <View style={styles.notificationBadge}>
-                      <Text style={styles.notificationText}>3</Text>
+                      <Text style={styles.notificationText}>
+                        {notifications?.filter(n => !n.is_read)?.length || 0}
+                      </Text>
                     </View>
                   )}
                 </View>
@@ -298,38 +311,55 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
             />
           </View>
           
-          <Card style={styles.scheduleCard}>
-            {todaySchedule.map((appointment, index) => (
-              <View key={appointment.id}>
-                <TouchableOpacity style={styles.appointmentItem}>
-                  <View style={styles.appointmentTime}>
-                    <Text style={styles.timeText}>{appointment.time}</Text>
-                    <Text style={styles.durationText}>{appointment.duration}</Text>
-                  </View>
-                  <View style={styles.appointmentDetails}>
-                    <Text style={styles.patientName}>{appointment.patient}</Text>
-                    <Text style={styles.appointmentType}>{appointment.type}</Text>
-                  </View>
-                  <View style={styles.appointmentStatus}>
-                    <View style={[
-                      styles.statusIndicator,
-                      { backgroundColor: getStatusColor(appointment.status) }
-                    ]} />
-                    <Text style={[
-                      styles.statusText,
-                      { color: getStatusColor(appointment.status) }
-                    ]}>
-                      {appointment.status}
-                    </Text>
-                  </View>
-                  <TouchableOpacity style={styles.appointmentAction}>
-                    <Ionicons name="chevron-forward" size={16} color={Colors.text.tertiary} />
-                  </TouchableOpacity>
-                </TouchableOpacity>
-                {index < todaySchedule.length - 1 && <View style={styles.appointmentDivider} />}
+          {appointmentsLoading ? (
+            <Card style={styles.scheduleCard}>
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color={Colors.accent} />
+                <Text style={styles.loadingText}>Loading schedule...</Text>
               </View>
-            ))}
-          </Card>
+            </Card>
+          ) : todaySchedule.length > 0 ? (
+            <Card style={styles.scheduleCard}>
+              {todaySchedule.map((appointment, index) => (
+                <View key={appointment.id}>
+                  <TouchableOpacity style={styles.appointmentItem}>
+                    <View style={styles.appointmentTime}>
+                      <Text style={styles.timeText}>{appointment.time}</Text>
+                      <Text style={styles.durationText}>{appointment.duration}</Text>
+                    </View>
+                    <View style={styles.appointmentDetails}>
+                      <Text style={styles.patientName}>{appointment.patient}</Text>
+                      <Text style={styles.appointmentType}>{appointment.type}</Text>
+                    </View>
+                    <View style={styles.appointmentStatus}>
+                      <View style={[
+                        styles.statusIndicator,
+                        { backgroundColor: getStatusColor(appointment.status) }
+                      ]} />
+                      <Text style={[
+                        styles.statusText,
+                        { color: getStatusColor(appointment.status) }
+                      ]}>
+                        {appointment.status}
+                      </Text>
+                    </View>
+                    <TouchableOpacity style={styles.appointmentAction}>
+                      <Ionicons name="chevron-forward" size={16} color={Colors.text.tertiary} />
+                    </TouchableOpacity>
+                  </TouchableOpacity>
+                  {index < todaySchedule.length - 1 && <View style={styles.appointmentDivider} />}
+                </View>
+              ))}
+            </Card>
+          ) : (
+            <Card style={styles.scheduleCard}>
+              <View style={styles.emptyScheduleContainer}>
+                <Ionicons name="calendar-outline" size={48} color={Colors.text.tertiary} />
+                <Text style={styles.emptyScheduleText}>No appointments today</Text>
+                <Text style={styles.emptyScheduleSubtext}>Enjoy your free day!</Text>
+              </View>
+            </Card>
+          )}
         </View>
 
         {/* Recent Activity */}
@@ -703,6 +733,30 @@ const styles = StyleSheet.create({
   insightDescription: {
     ...Typography.styles.caption,
     color: Colors.text.secondary,
+  },
+  loadingContainer: {
+    alignItems: 'center',
+    paddingVertical: Spacing.lg,
+  },
+  loadingText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    marginTop: Spacing.sm,
+  },
+  emptyScheduleContainer: {
+    alignItems: 'center',
+    paddingVertical: Spacing.xl,
+  },
+  emptyScheduleText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    fontWeight: '600',
+    marginTop: Spacing.sm,
+  },
+  emptyScheduleSubtext: {
+    ...Typography.styles.caption,
+    color: Colors.text.tertiary,
+    marginTop: Spacing.xs,
   },
 });
 

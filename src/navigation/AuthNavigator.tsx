@@ -1,7 +1,7 @@
 import React from 'react';
 import { createStackNavigator } from '@react-navigation/stack';
 
-import { AuthStackParamList, UserType } from '../types';
+import { AuthStackParamList } from '../types';
 import UserTypeSelectionScreen from '../screens/auth/UserTypeSelectionScreen';
 import PatientAuthScreen from '../screens/auth/PatientAuthScreen';
 import ProviderAuthScreen from '../screens/auth/ProviderAuthScreen';
@@ -14,11 +14,7 @@ import { Colors, Typography } from '../constants/theme';
 
 const Stack = createStackNavigator<AuthStackParamList>();
 
-interface AuthNavigatorProps {
-  onLogin: (userType: UserType, token: string) => void;
-}
-
-export default function AuthNavigator({ onLogin }: AuthNavigatorProps) {
+export default function AuthNavigator() {
   return (
     <Stack.Navigator
       initialRouteName="UserTypeSelection"
@@ -49,23 +45,21 @@ export default function AuthNavigator({ onLogin }: AuthNavigatorProps) {
       
       <Stack.Screen
         name="PatientAuth"
+        component={PatientAuthScreen}
         options={{
           title: 'Patient Login',
           headerShown: true,
         }}
-      >
-        {(props) => <PatientAuthScreen {...props} onLogin={onLogin} />}
-      </Stack.Screen>
+      />
 
       <Stack.Screen
         name="ProviderAuth"
+        component={ProviderAuthScreen}
         options={{
           title: 'Provider Login',
           headerShown: true,
         }}
-      >
-        {(props) => <ProviderAuthScreen {...props} onLogin={onLogin} />}
-      </Stack.Screen>
+      />
 
       <Stack.Screen
         name="PatientRegistration"

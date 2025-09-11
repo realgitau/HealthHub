@@ -9,7 +9,7 @@ import { Colors, Typography, Spacing, Layout } from '../../constants/theme';
 import Button from '../../components/common/Button';
 
 const createPlaceholderScreen = (title: string, description: string) => {
-  return ({ navigation }: any) => (
+  const PlaceholderComponent = ({ navigation }: any) => (
     <SafeAreaView style={styles.container}>
       <View style={styles.content}>
         <Text style={styles.title}>{title}</Text>
@@ -22,6 +22,9 @@ const createPlaceholderScreen = (title: string, description: string) => {
       </View>
     </SafeAreaView>
   );
+  
+  PlaceholderComponent.displayName = `PlaceholderScreen_${title.replace(/\s+/g, '')}`;
+  return PlaceholderComponent;
 };
 
 export const ForgotPasswordScreen = createPlaceholderScreen(

@@ -111,7 +111,7 @@ export default function RootNavigator() {
         ) : (
           <Stack.Screen name="Auth">
             {(props) => (
-              <AuthNavigator {...props} onLogin={handleLogin} />
+              <AuthNavigator />
             )}
           </Stack.Screen>
         )}

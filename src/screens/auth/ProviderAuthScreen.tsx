@@ -8,14 +8,17 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
+  TextInput,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
 
-import { AuthStackParamList, UserType } from '../../types';
+import { AuthStackParamList } from '../../types';
 import { Colors, Typography, Spacing, Layout } from '../../constants/theme';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
+import { useAuth } from '../../contexts/AuthContext';
+import { handleSupabaseError } from '../../lib/supabase';
 
 type ProviderAuthScreenNavigationProp = StackNavigationProp<
   AuthStackParamList,
@@ -24,21 +27,71 @@ type ProviderAuthScreenNavigationProp = StackNavigationProp<
 
 interface Props {
   navigation: ProviderAuthScreenNavigationProp;
-  onLogin: (userType: UserType, token: string) => void;
 }
 
-const ProviderAuthScreen: React.FC<Props> = ({ navigation, onLogin }) => {
+const ProviderAuthScreen: React.FC<Props> = ({ navigation }) => {
+  const { signIn, signUp } = useAuth();
   const [loading, setLoading] = useState(false);
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [licenseNumber, setLicenseNumber] = useState('');
+  const [specialization, setSpecialization] = useState('');
 
-  const handleLogin = async () => {
+  const handleSubmit = async () => {
+    if (!email || !password) {
+      Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+
+    if (isSignUp) {
+      if (!fullName || !licenseNumber || !specialization) {
+        Alert.alert('Error', 'Please fill in all required fields');
+        return;
+      }
+      if (password !== confirmPassword) {
+        Alert.alert('Error', 'Passwords do not match');
+        return;
+      }
+      if (password.length < 6) {
+        Alert.alert('Error', 'Password must be at least 6 characters');
+        return;
+      }
+    }
+
     setLoading(true);
     
-    // Simulate API call
-    setTimeout(() => {
-      // Mock successful login
-      onLogin('provider', 'mock_provider_token');
+    try {
+      if (isSignUp) {
+        const { error } = await signUp(email, password, {
+          full_name: fullName,
+          role: 'provider'
+        });
+        
+        if (error) {
+          Alert.alert('Sign Up Failed', handleSupabaseError(error));
+        } else {
+          Alert.alert(
+            'Success',
+            'Provider account created successfully! Please check your email to verify your account. You will need to complete your provider profile after verification.',
+            [{ text: 'OK', onPress: () => setIsSignUp(false) }]
+          );
+        }
+      } else {
+        const { error } = await signIn(email, password);
+        
+        if (error) {
+          Alert.alert('Login Failed', handleSupabaseError(error));
+        }
+        // Navigation will be handled automatically by AuthProvider
+      }
+    } catch {
+      Alert.alert('Error', 'An unexpected error occurred');
+    } finally {
       setLoading(false);
-    }, 2000);
+    }
   };
 
   return (
@@ -71,21 +124,109 @@ const ProviderAuthScreen: React.FC<Props> = ({ navigation, onLogin }) => {
             </Text>
           </Card>
 
-          {/* Demo Login */}
-          <Card style={styles.demoCard}>
-            <Text style={styles.demoTitle}>Demo Provider Login</Text>
-            <Text style={styles.demoSubtitle}>
-              Experience the provider dashboard and practice management tools
+          {/* Login/Register Form */}
+          <Card style={styles.formCard}>
+            <Text style={styles.formTitle}>
+              {isSignUp ? 'Register Practice' : 'Provider Sign In'}
             </Text>
             
+            {isSignUp && (
+              <>
+                <View style={styles.inputContainer}>
+                  <Text style={styles.inputLabel}>Full Name</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={fullName}
+                    onChangeText={setFullName}
+                    placeholder="Dr. John Doe"
+                    autoCapitalize="words"
+                  />
+                </View>
+                
+                <View style={styles.inputContainer}>
+                  <Text style={styles.inputLabel}>Medical License Number</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={licenseNumber}
+                    onChangeText={setLicenseNumber}
+                    placeholder="Enter your license number"
+                    autoCapitalize="none"
+                  />
+                </View>
+                
+                <View style={styles.inputContainer}>
+                  <Text style={styles.inputLabel}>Primary Specialization</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={specialization}
+                    onChangeText={setSpecialization}
+                    placeholder="e.g., General Practice, Cardiology"
+                    autoCapitalize="words"
+                  />
+                </View>
+              </>
+            )}
+            
+            <View style={styles.inputContainer}>
+              <Text style={styles.inputLabel}>Email</Text>
+              <TextInput
+                style={styles.textInput}
+                value={email}
+                onChangeText={setEmail}
+                placeholder="doctor@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
+            
+            <View style={styles.inputContainer}>
+              <Text style={styles.inputLabel}>Password</Text>
+              <TextInput
+                style={styles.textInput}
+                value={password}
+                onChangeText={setPassword}
+                placeholder="Enter your password"
+                secureTextEntry
+              />
+            </View>
+            
+            {isSignUp && (
+              <View style={styles.inputContainer}>
+                <Text style={styles.inputLabel}>Confirm Password</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  placeholder="Confirm your password"
+                  secureTextEntry
+                />
+              </View>
+            )}
+            
             <Button
-              title={loading ? "Logging in..." : "Try Provider Demo"}
-              onPress={handleLogin}
+              title={loading ? (isSignUp ? "Creating Account..." : "Signing In...") : (isSignUp ? "Register Practice" : "Sign In")}
+              onPress={handleSubmit}
               variant="primary"
               fullWidth
               size="large"
               loading={loading}
-              style={styles.demoButton}
+              style={styles.submitButton}
+            />
+            
+            <Button
+              title={isSignUp ? "Already have an account? Sign In" : "Don't have an account? Register"}
+              onPress={() => {
+                setIsSignUp(!isSignUp);
+                setEmail('');
+                setPassword('');
+                setFullName('');
+                setConfirmPassword('');
+                setLicenseNumber('');
+                setSpecialization('');
+              }}
+              variant="ghost"
+              size="small"
+              style={styles.toggleButton}
             />
           </Card>
 
@@ -132,11 +273,6 @@ const ProviderAuthScreen: React.FC<Props> = ({ navigation, onLogin }) => {
 
           {/* Footer Actions */}
           <View style={styles.footer}>
-            <Button
-              title="Register New Practice"
-              onPress={() => navigation.navigate('ProviderRegistration')}
-              variant="ghost"
-            />
             <Button
               title="Forgot Password?"
               onPress={() => navigation.navigate('ForgotPassword', { userType: 'provider' })}
@@ -198,23 +334,40 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     textAlign: 'center',
   },
-  demoCard: {
+  formCard: {
     marginBottom: Spacing.lg,
-    alignItems: 'center',
   },
-  demoTitle: {
+  formTitle: {
     ...Typography.styles.h4,
     color: Colors.primaryDark,
+    marginBottom: Spacing.lg,
+    textAlign: 'center',
+  },
+  inputContainer: {
+    marginBottom: Spacing.md,
+  },
+  inputLabel: {
+    ...Typography.styles.body2,
+    color: Colors.primaryDark,
+    fontWeight: '600',
+    marginBottom: Spacing.xs,
+  },
+  textInput: {
+    ...Typography.styles.body1,
+    borderWidth: 1,
+    borderColor: Colors.gray[300],
+    borderRadius: 12,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    backgroundColor: Colors.surface,
+    color: Colors.primaryDark,
+  },
+  submitButton: {
+    marginTop: Spacing.md,
     marginBottom: Spacing.sm,
   },
-  demoSubtitle: {
-    ...Typography.styles.body2,
-    color: Colors.text.secondary,
-    textAlign: 'center',
-    marginBottom: Spacing.lg,
-  },
-  demoButton: {
-    marginTop: Spacing.md,
+  toggleButton: {
+    marginTop: Spacing.sm,
   },
   statsSection: {
     flexDirection: 'row',

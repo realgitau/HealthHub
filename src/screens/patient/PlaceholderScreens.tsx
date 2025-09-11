@@ -8,8 +8,8 @@ import {
 import { Colors, Typography, Spacing, Layout } from '../../constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 
-const createPlaceholderScreen = (title: string, description: string, icon: keyof typeof Ionicons.glyphMap) => {
-  return ({ navigation }: any) => (
+const createPlaceholderScreen = (title: string, description: string) => {
+  const PlaceholderComponent = ({ navigation }: any) => (
     <SafeAreaView style={styles.container}>
       <View style={styles.content}>
         <Ionicons name={icon} size={64} color={Colors.accent} style={styles.icon} />
@@ -19,6 +19,9 @@ const createPlaceholderScreen = (title: string, description: string, icon: keyof
       </View>
     </SafeAreaView>
   );
+  
+  PlaceholderComponent.displayName = `PatientPlaceholder_${title.replace(/\s+/g, '')}`;
+  return PlaceholderComponent;
 };
 
 export const ProviderDetailScreen = createPlaceholderScreen(

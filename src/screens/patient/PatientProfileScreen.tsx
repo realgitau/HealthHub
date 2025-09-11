@@ -7,6 +7,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,25 +16,9 @@ import { PatientTabsParamList } from '../../types';
 import { Colors, Typography, Spacing, Layout } from '../../constants/theme';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
+import { useAuth } from '../../contexts/AuthContext';
+import { useProfile } from '../../hooks/useSupabaseData';
 
-// Mock Data for the patient profile
-const mockPatient = {
-  profile: {
-    firstName: 'Sarah',
-    lastName: 'Wanjiku',
-    email: 'sarah.wanjiku@email.com',
-    memberSince: '2023-05-15',
-  },
-  medicalInfo: {
-    bloodType: 'O+',
-    allergies: ['Peanuts'],
-    conditions: ['Asthma'],
-  },
-  emergencyContact: {
-    name: 'James Kamau',
-    relationship: 'Spouse',
-  },
-};
 
 // Define prop types
 type PatientProfileScreenNavigationProp = StackNavigationProp<
@@ -46,24 +31,40 @@ interface Props {
 }
 
 // Reusable components for this screen
-const ProfileHeader: React.FC = () => (
-  <View style={styles.header}>
-    <View style={styles.avatar}>
-      <Ionicons name="person-outline" size={48} color={Colors.accent} />
+interface ProfileHeaderProps {
+  profile: any;
+  loading: boolean;
+}
+
+const ProfileHeader: React.FC<ProfileHeaderProps> = ({ profile, loading }) => {
+  if (loading) {
+    return (
+      <View style={styles.header}>
+        <ActivityIndicator size="large" color={Colors.accent} />
+        <Text style={styles.loadingText}>Loading profile...</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.header}>
+      <View style={styles.avatar}>
+        <Ionicons name="person-outline" size={48} color={Colors.accent} />
+      </View>
+      <Text style={styles.patientName}>
+        {profile?.full_name || 'User'}
+      </Text>
+      <Text style={styles.patientEmail}>
+        {profile?.email || 'No email provided'}
+      </Text>
+      <View style={styles.memberBadge}>
+          <Text style={styles.memberText}>
+              Member Since: {profile?.created_at ? new Date(profile.created_at).toLocaleDateString('en-KE', { year: 'numeric', month: 'long' }) : 'Recently'}
+          </Text>
+      </View>
     </View>
-    <Text style={styles.patientName}>
-      {mockPatient.profile.firstName} {mockPatient.profile.lastName}
-    </Text>
-    <Text style={styles.patientEmail}>
-      {mockPatient.profile.email}
-    </Text>
-    <View style={styles.memberBadge}>
-        <Text style={styles.memberText}>
-            Member Since: {new Date(mockPatient.profile.memberSince).toLocaleDateString('en-KE', { year: 'numeric', month: 'long' })}
-        </Text>
-    </View>
-  </View>
-);
+  );
+};
 
 const ActionRow: React.FC<{ icon: keyof typeof Ionicons.glyphMap; title: string; subtitle?: string; onPress: () => void }> = ({ icon, title, subtitle, onPress }) => (
   <TouchableOpacity style={styles.actionRow} onPress={onPress}>
@@ -79,9 +80,31 @@ const ActionRow: React.FC<{ icon: keyof typeof Ionicons.glyphMap; title: string;
 );
 
 const PatientProfileScreen: React.FC<Props> = ({ navigation }) => {
+  const { profile: authProfile, signOut } = useAuth();
+  const { data: profileData, loading, error } = useProfile();
   
   const handleNavigation = (screen: keyof PatientTabsParamList) => {
     navigation.navigate(screen);
+  };
+
+  const handleSignOut = async () => {
+    Alert.alert(
+      'Sign Out',
+      'Are you sure you want to sign out?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out',
+          style: 'destructive',
+          onPress: async () => {
+            const { error } = await signOut();
+            if (error) {
+              Alert.alert('Error', 'Failed to sign out');
+            }
+          },
+        },
+      ]
+    );
   };
   
   return (
@@ -90,7 +113,7 @@ const PatientProfileScreen: React.FC<Props> = ({ navigation }) => {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        <ProfileHeader />
+        <ProfileHeader profile={profileData} loading={loading} />
         
         {/* Quick Access Medical ID */}
         <Card style={styles.medicalIdCard} pressable onPress={() => Alert.alert('Medical ID', 'Show scannable QR code for medical ID')}>
@@ -114,19 +137,19 @@ const PatientProfileScreen: React.FC<Props> = ({ navigation }) => {
           <ActionRow 
             icon="heart-outline" 
             title="Medical Details" 
-            subtitle={`Blood Type: ${mockPatient.medicalInfo.bloodType}, Allergies: ${mockPatient.medicalInfo.allergies.length}`}
+            subtitle={`Allergies: ${profileData?.allergies?.length || 0}, Conditions: ${profileData?.medical_conditions?.length || 0}`}
             onPress={() => Alert.alert('Navigate', 'Navigate to Medical Details Screen')} 
           />
           <ActionRow 
             icon="call-outline" 
             title="Emergency Contacts"
-            subtitle={`Primary: ${mockPatient.emergencyContact.name} (${mockPatient.emergencyContact.relationship})`}
+            subtitle={profileData?.emergency_contact_name ? `Primary: ${profileData.emergency_contact_name}` : 'Not configured'}
             onPress={() => Alert.alert('Navigate', 'Navigate to Emergency Contacts Screen')} 
           />
            <ActionRow 
             icon="shield-checkmark-outline" 
             title="Insurance Details"
-            subtitle="Not configured"
+            subtitle={profileData?.insurance_provider ? `${profileData.insurance_provider}` : 'Not configured'}
             onPress={() => Alert.alert('Navigate', 'Navigate to Insurance Details Screen')} 
           />
         </Card>
@@ -147,13 +170,24 @@ const PatientProfileScreen: React.FC<Props> = ({ navigation }) => {
           />
         </Card>
         
-        {/* Logout Button */}
+        {/* Action Buttons */}
         <View style={styles.footerContainer}>
+            {authProfile?.role === 'provider' && (
+              <Button 
+                  title="Switch to Provider View"
+                  onPress={() => Alert.alert('Switch Role', 'This would handle role switching')}
+                  variant="outline"
+                  fullWidth
+                  style={{ marginBottom: Spacing.md }}
+              />
+            )}
             <Button 
-                title="Switch to Provider View"
-                onPress={() => Alert.alert('Switch Role', 'This would handle role switching')}
+                title="Sign Out"
+                onPress={handleSignOut}
                 variant="outline"
                 fullWidth
+                leftIcon={<Ionicons name="log-out-outline" size={16} color={Colors.error} />}
+                style={{ borderColor: Colors.error }}
             />
         </View>
 
@@ -267,6 +301,11 @@ const styles = StyleSheet.create({
   },
   footerContainer: {
     marginTop: Spacing.md,
+  },
+  loadingText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    marginTop: Spacing.sm,
   },
 });
 

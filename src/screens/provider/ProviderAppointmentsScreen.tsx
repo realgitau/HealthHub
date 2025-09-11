@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -7,7 +7,8 @@ import {
   ScrollView,
   TouchableOpacity,
   FlatList,
-  Alert
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,25 +17,9 @@ import { ProviderTabsParamList } from '../../types';
 import { Colors, Typography, Spacing, Layout } from '../../constants/theme';
 import { Card } from '../../components/common';
 import Button from '../../components/common/Button';
+import { useAppointments } from '../../hooks/useSupabaseData';
+import { useAuth } from '../../contexts/AuthContext';
 
-// Mock Data
-const mockSchedule = {
-  '2025-09-14': [],
-  '2025-09-15': [
-    { id: 'a1', time: '09:00 AM', patient: 'Sarah Wanjiku', type: 'Consultation', status: 'confirmed' },
-    { id: 'a2', time: '10:30 AM', patient: 'John Mwangi', type: 'Follow-up', status: 'pending' },
-    { id: 'a3', time: '02:00 PM', patient: 'Grace Kimani', type: 'Check-up', status: 'confirmed' },
-  ],
-  '2025-09-16': [
-    { id: 'b1', time: '11:00 AM', patient: 'David Kariuki', type: 'Consultation', status: 'confirmed' },
-  ],
-  '2025-09-17': [
-    { id: 'c1', time: '09:30 AM', patient: 'Mary Njeri', type: 'New Patient', status: 'confirmed' },
-    { id: 'c2', time: '10:00 AM', patient: 'Peter Omondi', type: 'Follow-up', status: 'confirmed' },
-    { id: 'c3', time: '03:00 PM', patient: 'Fatuma Ali', type: 'Check-up', status: 'cancelled' },
-  ],
-  '2025-09-18': [],
-};
 
 type ProviderAppointmentsScreenNavigationProp = StackNavigationProp<
   ProviderTabsParamList,
@@ -55,7 +40,12 @@ const getStatusColor = (status: string) => {
 };
 
 const ProviderAppointmentsScreen: React.FC<Props> = ({ navigation }) => {
-  const [selectedDate, setSelectedDate] = useState(new Date('2025-09-15'));
+  const { profile } = useAuth();
+  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [currentWeekStart, setCurrentWeekStart] = useState(new Date());
+  
+  // Fetch appointments from Supabase
+  const { data: allAppointments, loading, error } = useAppointments(profile?.id, 'provider');
 
   const getDaysOfWeek = (currentDate: Date) => {
     const startOfWeek = new Date(currentDate);
@@ -67,9 +57,43 @@ const ProviderAppointmentsScreen: React.FC<Props> = ({ navigation }) => {
     });
   };
   
-  const weekDays = getDaysOfWeek(selectedDate);
+  const weekDays = getDaysOfWeek(currentWeekStart);
   const selectedDateString = selectedDate.toISOString().split('T')[0];
-  const appointments = mockSchedule[selectedDateString as keyof typeof mockSchedule] || [];
+  
+  // Filter appointments for the selected date
+  const appointments = useMemo(() => {
+    if (!allAppointments) return [];
+    
+    return allAppointments
+      .filter(apt => apt.appointment_date === selectedDateString)
+      .map(apt => ({
+        id: apt.id,
+        time: apt.appointment_time,
+        patient: apt.patient?.full_name || 'Patient',
+        type: apt.reason_for_visit || 'Consultation',
+        status: apt.status,
+      }))
+      .sort((a, b) => a.time.localeCompare(b.time));
+  }, [allAppointments, selectedDateString]);
+  
+  // Navigation functions for week scrolling
+  const goToPreviousWeek = () => {
+    const newDate = new Date(currentWeekStart);
+    newDate.setDate(newDate.getDate() - 7);
+    setCurrentWeekStart(newDate);
+  };
+  
+  const goToNextWeek = () => {
+    const newDate = new Date(currentWeekStart);
+    newDate.setDate(newDate.getDate() + 7);
+    setCurrentWeekStart(newDate);
+  };
+  
+  const goToToday = () => {
+    const today = new Date();
+    setCurrentWeekStart(today);
+    setSelectedDate(today);
+  };
 
   const renderScheduleItem = ({ item }: { item: any }) => (
     <TouchableOpacity onPress={() => navigation.navigate('AppointmentDetail', { appointmentId: item.id })}>
@@ -89,52 +113,99 @@ const ProviderAppointmentsScreen: React.FC<Props> = ({ navigation }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Calendar Header */}
-      <View style={styles.calendarContainer}>
-        {weekDays.map(day => {
-            const isSelected = day.toISOString().split('T')[0] === selectedDateString;
-            return (
-                <TouchableOpacity 
-                    key={day.toISOString()} 
-                    style={[styles.day, isSelected && styles.selectedDay]}
-                    onPress={() => setSelectedDate(day)}
-                >
-                    <Text style={[styles.dayName, isSelected && styles.selectedText]}>
-                        {day.toLocaleDateString('en-KE', { weekday: 'short' })}
-                    </Text>
-                    <Text style={[styles.dayNumber, isSelected && styles.selectedText]}>
-                        {day.getDate()}
-                    </Text>
-                </TouchableOpacity>
-            )
-        })}
+      {/* Calendar Header with Navigation */}
+      <View style={styles.calendarHeader}>
+        <View style={styles.calendarNavigation}>
+          <TouchableOpacity onPress={goToPreviousWeek} style={styles.navButton}>
+            <Ionicons name="chevron-back" size={20} color={Colors.accent} />
+          </TouchableOpacity>
+          
+          <TouchableOpacity onPress={goToToday} style={styles.todayButton}>
+            <Text style={styles.todayButtonText}>Today</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity onPress={goToNextWeek} style={styles.navButton}>
+            <Ionicons name="chevron-forward" size={20} color={Colors.accent} />
+          </TouchableOpacity>
+        </View>
+        
+        <ScrollView 
+          horizontal 
+          showsHorizontalScrollIndicator={false} 
+          contentContainerStyle={styles.calendarContainer}
+        >
+          {weekDays.map(day => {
+              const isSelected = day.toISOString().split('T')[0] === selectedDateString;
+              const isToday = day.toDateString() === new Date().toDateString();
+              const dayAppointments = allAppointments?.filter(apt => apt.appointment_date === day.toISOString().split('T')[0]) || [];
+              
+              return (
+                  <TouchableOpacity 
+                      key={day.toISOString()} 
+                      style={[
+                        styles.day, 
+                        isSelected && styles.selectedDay,
+                        isToday && !isSelected && styles.todayDay
+                      ]}
+                      onPress={() => setSelectedDate(day)}
+                  >
+                      <Text style={[styles.dayName, isSelected && styles.selectedText]}>
+                          {day.toLocaleDateString('en-KE', { weekday: 'short' })}
+                      </Text>
+                      <Text style={[styles.dayNumber, isSelected && styles.selectedText]}>
+                          {day.getDate()}
+                      </Text>
+                      {dayAppointments.length > 0 && (
+                        <View style={[styles.appointmentIndicator, isSelected && styles.selectedIndicator]}>
+                          <Text style={[styles.appointmentCount, isSelected && styles.selectedIndicatorText]}>
+                            {dayAppointments.length}
+                          </Text>
+                        </View>
+                      )}
+                  </TouchableOpacity>
+              )
+          })}
+        </ScrollView>
       </View>
       
       {/* Schedule List */}
-      <FlatList
-        data={appointments}
-        keyExtractor={(item) => item.id}
-        renderItem={renderScheduleItem}
-        contentContainerStyle={styles.listContent}
-        ListHeaderComponent={
-            <Text style={styles.listHeader}>
-                {appointments.length} appointments for {selectedDate.toDateString()}
-            </Text>
-        }
-        ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-                <Ionicons name="checkmark-done-circle-outline" size={64} color={Colors.gray[300]} />
-                <Text style={styles.emptyTitle}>No Appointments</Text>
-                <Text style={styles.emptySubtitle}>You have a free day!</Text>
-                <Button 
-                    title="Block Time"
-                    onPress={() => Alert.alert('Block Time', 'Functionality to block time slots.')}
-                    variant="outline"
-                    style={{marginTop: Spacing.lg}}
-                />
-            </View>
-        }
-      />
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.accent} />
+          <Text style={styles.loadingText}>Loading appointments...</Text>
+        </View>
+      ) : error ? (
+        <View style={styles.errorContainer}>
+          <Ionicons name="alert-circle" size={48} color={Colors.error} />
+          <Text style={styles.errorText}>Failed to load appointments</Text>
+          <Text style={styles.errorSubtext}>{error}</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={appointments}
+          keyExtractor={(item) => item.id}
+          renderItem={renderScheduleItem}
+          contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+              <Text style={styles.listHeader}>
+                  {appointments.length} appointments for {selectedDate.toDateString()}
+              </Text>
+          }
+          ListEmptyComponent={
+              <View style={styles.emptyContainer}>
+                  <Ionicons name="checkmark-done-circle-outline" size={64} color={Colors.gray[300]} />
+                  <Text style={styles.emptyTitle}>No Appointments</Text>
+                  <Text style={styles.emptySubtitle}>You have a free day!</Text>
+                  <Button 
+                      title="Block Time"
+                      onPress={() => Alert.alert('Block Time', 'Functionality to block time slots.')}
+                      variant="outline"
+                      style={{marginTop: Spacing.lg}}
+                  />
+              </View>
+          }
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -144,21 +215,56 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background,
   },
-  calendarContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: Spacing.md,
+  calendarHeader: {
     backgroundColor: Colors.primaryLight,
     borderBottomWidth: 1,
     borderBottomColor: Colors.gray[200],
+    paddingVertical: Spacing.sm,
+  },
+  calendarNavigation: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: Layout.screen.paddingHorizontal,
+    paddingBottom: Spacing.sm,
+  },
+  navButton: {
+    padding: Spacing.sm,
+    marginHorizontal: Spacing.md,
+  },
+  todayButton: {
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    backgroundColor: Colors.accent + '20',
+    borderRadius: 16,
+    marginHorizontal: Spacing.lg,
+  },
+  todayButtonText: {
+    ...Typography.styles.caption,
+    color: Colors.accent,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+  },
+  calendarContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: Layout.screen.paddingHorizontal,
+    paddingBottom: Spacing.md,
   },
   day: {
     alignItems: 'center',
     padding: Spacing.sm,
     borderRadius: 12,
+    marginRight: Spacing.sm,
+    minWidth: 60,
+    backgroundColor: Colors.surface,
+    position: 'relative',
   },
   selectedDay: {
     backgroundColor: Colors.accent,
+  },
+  todayDay: {
+    borderWidth: 2,
+    borderColor: Colors.accent,
   },
   dayName: {
     ...Typography.styles.caption,
@@ -231,7 +337,61 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     textAlign: 'center',
     marginTop: Spacing.sm,
-  }
+  },
+  appointmentIndicator: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: Colors.accent,
+    borderRadius: 8,
+    minWidth: 16,
+    height: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  selectedIndicator: {
+    backgroundColor: Colors.surface,
+  },
+  appointmentCount: {
+    ...Typography.styles.caption,
+    color: Colors.text.inverse,
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  selectedIndicatorText: {
+    color: Colors.accent,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: Spacing.xl,
+  },
+  loadingText: {
+    ...Typography.styles.body1,
+    color: Colors.text.secondary,
+    marginTop: Spacing.sm,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: Spacing.xl,
+    paddingHorizontal: Layout.screen.paddingHorizontal,
+  },
+  errorText: {
+    ...Typography.styles.body1,
+    color: Colors.error,
+    fontWeight: '600',
+    marginTop: Spacing.sm,
+    textAlign: 'center',
+  },
+  errorSubtext: {
+    ...Typography.styles.caption,
+    color: Colors.text.secondary,
+    marginTop: Spacing.xs,
+    textAlign: 'center',
+  },
 });
 
 export default ProviderAppointmentsScreen;

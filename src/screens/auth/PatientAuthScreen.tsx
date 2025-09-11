@@ -8,14 +8,17 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
+  TextInput,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
 
-import { AuthStackParamList, UserType, LoginForm } from '../../types';
-import { Colors, Typography, Spacing, Layout, Components } from '../../constants/theme';
+import { AuthStackParamList } from '../../types';
+import { Colors, Typography, Spacing, Layout } from '../../constants/theme';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
+import { useAuth } from '../../contexts/AuthContext';
+import { handleSupabaseError } from '../../lib/supabase';
 
 type PatientAuthScreenNavigationProp = StackNavigationProp<
   AuthStackParamList,
@@ -24,34 +27,71 @@ type PatientAuthScreenNavigationProp = StackNavigationProp<
 
 interface Props {
   navigation: PatientAuthScreenNavigationProp;
-  onLogin: (userType: UserType, token: string) => void;
 }
 
-const PatientAuthScreen: React.FC<Props> = ({ navigation, onLogin }) => {
+const PatientAuthScreen: React.FC<Props> = ({ navigation }) => {
+  const { signIn, signUp } = useAuth();
   const [loading, setLoading] = useState(false);
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
-  const handleLogin = async () => {
+  const handleSubmit = async () => {
+    if (!email || !password) {
+      Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+
+    if (isSignUp) {
+      if (!fullName) {
+        Alert.alert('Error', 'Please enter your full name');
+        return;
+      }
+      if (password !== confirmPassword) {
+        Alert.alert('Error', 'Passwords do not match');
+        return;
+      }
+      if (password.length < 6) {
+        Alert.alert('Error', 'Password must be at least 6 characters');
+        return;
+      }
+    }
+
     setLoading(true);
     
-    // Simulate API call
-    setTimeout(() => {
-      // Mock successful login
-      onLogin('patient', 'mock_patient_token');
+    try {
+      if (isSignUp) {
+        const { error } = await signUp(email, password, {
+          full_name: fullName,
+          role: 'patient'
+        });
+        
+        if (error) {
+          Alert.alert('Sign Up Failed', handleSupabaseError(error));
+        } else {
+          Alert.alert(
+            'Success',
+            'Account created successfully! Please check your email to verify your account.',
+            [{ text: 'OK', onPress: () => setIsSignUp(false) }]
+          );
+        }
+      } else {
+        const { error } = await signIn(email, password);
+        
+        if (error) {
+          Alert.alert('Login Failed', handleSupabaseError(error));
+        }
+        // Navigation will be handled automatically by AuthProvider
+      }
+    } catch {
+      Alert.alert('Error', 'An unexpected error occurred');
+    } finally {
       setLoading(false);
-    }, 2000);
+    }
   };
 
-  const handleGoogleLogin = () => {
-    Alert.alert('Google Login', 'Google login would be implemented here');
-  };
-
-  const handleFacebookLogin = () => {
-    Alert.alert('Facebook Login', 'Facebook login would be implemented here');
-  };
-
-  const handlePhoneLogin = () => {
-    Alert.alert('Phone Login', 'OTP-based phone login would be implemented here');
-  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -72,60 +112,84 @@ const PatientAuthScreen: React.FC<Props> = ({ navigation, onLogin }) => {
             </Text>
           </View>
 
-          {/* Social Login Options */}
-          <Card style={styles.socialCard}>
-            <Text style={styles.socialTitle}>Quick Login</Text>
-            
-            <Button
-              title="Continue with Google"
-              onPress={handleGoogleLogin}
-              variant="outline"
-              fullWidth
-              style={styles.socialButton}
-              leftIcon={<Ionicons name="logo-google" size={20} color={Colors.error} />}
-            />
-            
-            <Button
-              title="Continue with Facebook"
-              onPress={handleFacebookLogin}
-              variant="outline"
-              fullWidth
-              style={styles.socialButton}
-              leftIcon={<Ionicons name="logo-facebook" size={20} color={Colors.info} />}
-            />
-            
-            <Button
-              title="Continue with Phone"
-              onPress={handlePhoneLogin}
-              variant="outline"
-              fullWidth
-              style={styles.socialButton}
-              leftIcon={<Ionicons name="call" size={20} color={Colors.success} />}
-            />
-          </Card>
 
-          {/* Divider */}
-          <View style={styles.divider}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>OR</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          {/* Demo Login */}
-          <Card style={styles.demoCard}>
-            <Text style={styles.demoTitle}>Demo Login</Text>
-            <Text style={styles.demoSubtitle}>
-              Click below to experience the patient dashboard
+          {/* Login/Register Form */}
+          <Card style={styles.formCard}>
+            <Text style={styles.formTitle}>
+              {isSignUp ? 'Create Account' : 'Sign In'}
             </Text>
             
+            {isSignUp && (
+              <View style={styles.inputContainer}>
+                <Text style={styles.inputLabel}>Full Name</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={fullName}
+                  onChangeText={setFullName}
+                  placeholder="Enter your full name"
+                  autoCapitalize="words"
+                />
+              </View>
+            )}
+            
+            <View style={styles.inputContainer}>
+              <Text style={styles.inputLabel}>Email</Text>
+              <TextInput
+                style={styles.textInput}
+                value={email}
+                onChangeText={setEmail}
+                placeholder="Enter your email"
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+            </View>
+            
+            <View style={styles.inputContainer}>
+              <Text style={styles.inputLabel}>Password</Text>
+              <TextInput
+                style={styles.textInput}
+                value={password}
+                onChangeText={setPassword}
+                placeholder="Enter your password"
+                secureTextEntry
+              />
+            </View>
+            
+            {isSignUp && (
+              <View style={styles.inputContainer}>
+                <Text style={styles.inputLabel}>Confirm Password</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  placeholder="Confirm your password"
+                  secureTextEntry
+                />
+              </View>
+            )}
+            
             <Button
-              title={loading ? "Logging in..." : "Try Demo Login"}
-              onPress={handleLogin}
+              title={loading ? (isSignUp ? "Creating Account..." : "Signing In...") : (isSignUp ? "Create Account" : "Sign In")}
+              onPress={handleSubmit}
               variant="primary"
               fullWidth
               size="large"
               loading={loading}
-              style={styles.demoButton}
+              style={styles.submitButton}
+            />
+            
+            <Button
+              title={isSignUp ? "Already have an account? Sign In" : "Don't have an account? Sign Up"}
+              onPress={() => {
+                setIsSignUp(!isSignUp);
+                setEmail('');
+                setPassword('');
+                setFullName('');
+                setConfirmPassword('');
+              }}
+              variant="ghost"
+              size="small"
+              style={styles.toggleButton}
             />
           </Card>
 
@@ -143,11 +207,6 @@ const PatientAuthScreen: React.FC<Props> = ({ navigation, onLogin }) => {
 
           {/* Footer Actions */}
           <View style={styles.footer}>
-            <Button
-              title="Create New Account"
-              onPress={() => navigation.navigate('PatientRegistration')}
-              variant="ghost"
-            />
             <Button
               title="Forgot Password?"
               onPress={() => navigation.navigate('ForgotPassword', { userType: 'patient' })}
@@ -190,52 +249,40 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 24,
   },
-  socialCard: {
+  formCard: {
     marginBottom: Spacing.lg,
   },
-  socialTitle: {
+  formTitle: {
     ...Typography.styles.h4,
     color: Colors.primaryDark,
+    marginBottom: Spacing.lg,
+    textAlign: 'center',
+  },
+  inputContainer: {
     marginBottom: Spacing.md,
-    textAlign: 'center',
   },
-  socialButton: {
-    marginBottom: Spacing.sm,
-    justifyContent: 'flex-start',
-    paddingLeft: Spacing.lg,
-  },
-  divider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginVertical: Spacing.lg,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: Colors.gray[300],
-  },
-  dividerText: {
-    ...Typography.styles.caption,
-    color: Colors.text.tertiary,
-    marginHorizontal: Spacing.md,
-  },
-  demoCard: {
-    marginBottom: Spacing.lg,
-    alignItems: 'center',
-  },
-  demoTitle: {
-    ...Typography.styles.h4,
-    color: Colors.primaryDark,
-    marginBottom: Spacing.sm,
-  },
-  demoSubtitle: {
+  inputLabel: {
     ...Typography.styles.body2,
-    color: Colors.text.secondary,
-    textAlign: 'center',
-    marginBottom: Spacing.lg,
+    color: Colors.primaryDark,
+    fontWeight: '600',
+    marginBottom: Spacing.xs,
   },
-  demoButton: {
+  textInput: {
+    ...Typography.styles.body1,
+    borderWidth: 1,
+    borderColor: Colors.gray[300],
+    borderRadius: 12,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    backgroundColor: Colors.surface,
+    color: Colors.primaryDark,
+  },
+  submitButton: {
     marginTop: Spacing.md,
+    marginBottom: Spacing.sm,
+  },
+  toggleButton: {
+    marginTop: Spacing.sm,
   },
   trustSection: {
     marginBottom: Spacing.xl,
