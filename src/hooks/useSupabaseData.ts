@@ -132,7 +132,7 @@ export function useAppointments(userId?: string, role?: 'patient' | 'provider') 
       .select(`
         *,
         patient:profiles!appointments_patient_id_fkey(full_name, email, phone),
-        provider_profiles!appointments_provider_id_fkey(
+        provider:provider_profiles!appointments_provider_id_fkey(
           *,
           profiles(full_name, email, phone)
         ),
@@ -155,6 +155,31 @@ export function useAppointments(userId?: string, role?: 'patient' | 'provider') 
   return useSupabaseQuery<AppointmentWithDetails[]>(queryFn, [actualUserId, actualRole]);
 }
 
+// --- NEW HOOK ---
+export function useAppointment(appointmentId: string) {
+  const queryFn = async () => {
+    const { data, error } = await supabase
+      .from('appointments')
+      .select(`
+        *,
+        patient:profiles!appointments_patient_id_fkey(*),
+        provider_profiles:provider_profiles!appointments_provider_id_fkey(
+          *,
+          profiles(*)
+        ),
+        clinics(*),
+        payments(*)
+      `)
+      .eq('id', appointmentId)
+      .single();
+
+    return { data: data as AppointmentWithDetails | null, error };
+  };
+
+  return useSupabaseQuery<AppointmentWithDetails>(queryFn, [appointmentId]);
+}
+
+
 export function useUpcomingAppointments(userId?: string, role?: 'patient' | 'provider') {
   const { profile } = useAuth();
   const actualUserId = userId || profile?.id;
@@ -172,7 +197,7 @@ export function useUpcomingAppointments(userId?: string, role?: 'patient' | 'pro
       .select(`
         *,
         patient:profiles!appointments_patient_id_fkey(full_name, email, phone),
-        provider_profiles!appointments_provider_id_fkey(
+        provider_profiles:provider_profiles!appointments_provider_id_fkey(
           *,
           profiles(full_name, email, phone, city)
         ),
@@ -263,6 +288,24 @@ export function useProfile(userId?: string) {
 
   return useSupabaseQuery<Profile>(queryFn, [actualUserId]);
 }
+
+// --- NEW HOOK ---
+export function usePatientProfile(patientId: string) {
+    const queryFn = async () => {
+        if (!patientId) {
+            return { data: null, error: { message: 'Patient ID is required' } };
+        }
+        const { data, error } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', patientId)
+            .eq('role', 'patient')
+            .single();
+        return { data: data as Profile | null, error };
+    };
+    return useSupabaseQuery<Profile>(queryFn, [patientId]);
+}
+
 
 // Analytics hooks for providers
 export function useProviderStats(providerId?: string) {

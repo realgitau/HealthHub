@@ -26,7 +26,7 @@ function RootNavigator() {
 
   return (
     <NavigationContainer>
-      <StatusBar style="dark" backgroundColor={Colors.primaryLight} />
+      <StatusBar style="dark"/>
       <Stack.Navigator
         screenOptions={{
           headerShown: false,

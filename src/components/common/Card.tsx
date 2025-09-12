@@ -3,7 +3,6 @@ import {
   TouchableOpacity,
   View,
   ViewStyle,
-  StyleSheet,
 } from 'react-native';
 import { Components, Shadows } from '../../constants/theme';
 
@@ -33,12 +32,6 @@ const Card: React.FC<CardProps> = ({
     cardStyle.padding = padding;
   }
 
-  const CardContent = () => (
-    <View style={[cardStyle, style]}>
-      {children}
-    </View>
-  );
-
   if (pressable && onPress) {
     return (
       <TouchableOpacity 
@@ -51,7 +44,11 @@ const Card: React.FC<CardProps> = ({
     );
   }
 
-  return <CardContent />;
+  return (
+    <View style={[cardStyle, style]}>
+      {children}
+    </View>
+  );
 };
 
 export default Card;

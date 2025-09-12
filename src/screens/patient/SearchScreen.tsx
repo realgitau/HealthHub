@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -22,16 +22,16 @@ import ProviderListItem, { Provider } from '../../components/patient/ProviderLis
 import { useProviders } from '../../hooks/useSupabaseData';
 import type { ProviderWithProfile } from '../../types/supabase';
 import { NAIROBI_COORDINATES, MAP_STYLES, DEFAULT_MAP_SETTINGS } from '../../config/mapbox';
+import { supabase } from '../../lib/supabase'; // Import the supabase client
 
 // Helper function to generate realistic coordinates around Nairobi
 const generateNairobiCoordinates = (index: number) => {
   const baseLatitude = NAIROBI_COORDINATES.latitude;
   const baseLongitude = NAIROBI_COORDINATES.longitude;
   
-  // Generate coordinates in a ~20km radius around Nairobi
   const radius = 0.18; // Approximately 20km in degrees
-  const angle = (index * 2.5) % 360; // Spread providers around the city
-  const distance = 0.02 + (Math.random() * radius); // Random distance from center
+  const angle = (index * 2.5) % 360; 
+  const distance = 0.02 + (Math.random() * radius);
   
   const latitude = baseLatitude + (distance * Math.cos(angle * Math.PI / 180));
   const longitude = baseLongitude + (distance * Math.sin(angle * Math.PI / 180));
@@ -52,7 +52,7 @@ const transformProvider = (provider: ProviderWithProfile, index: number = 0): Pr
     name: provider.profiles?.full_name || 'Healthcare Provider',
     specialty: provider.specialization,
     address: `${provider.clinic_name || 'Clinic'}, ${provider.profiles?.city || 'Nairobi'}`,
-    distance: Math.random() * 10 + 0.5, // Mock distance for now
+    distance: Math.random() * 10 + 0.5,
     rating: Math.round(averageRating * 10) / 10,
     reviewCount: provider.reviews?.length || 0,
     isAvailable: provider.accepting_patients || false,
@@ -75,61 +75,67 @@ const SearchScreen: React.FC<Props> = ({ navigation }) => {
   const cameraRef = useRef<MapboxGL.Camera>(null);
   
   const [searchFilters, setSearchFilters] = useState({ 
-    verified: true, 
     accepting_patients: true 
   });
   const [userLocation, setUserLocation] = useState<{latitude: number, longitude: number} | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
+  const [isMapReady, setIsMapReady] = useState(false);
+
+  // --- ✅ STEP 1: Destructure the `refetch` function ---
+  const { data: supabaseProviders, loading, error, refetch } = useProviders(searchFilters);
   
-  // Fetch providers from Supabase
-  const { data: supabaseProviders, loading, error } = useProviders(searchFilters);
+  const providers = useMemo(() => 
+    supabaseProviders?.map((provider, index) => transformProvider(provider, index)) || [],
+    [supabaseProviders]
+  );
   
-  // Transform data for the UI
-  const providers = supabaseProviders?.map((provider, index) => transformProvider(provider, index)) || [];
-  
-  // Request location permission and get user location
+  // --- ✅ STEP 2: Add useEffect for Real-time Subscription ---
   useEffect(() => {
-    requestLocationPermission();
-  }, []);
-  
-  const requestLocationPermission = async () => {
-    try {
-      // Request foreground permissions
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      
-      if (status !== 'granted') {
-        console.log('Permission to access location was denied');
-        // Fallback to Nairobi coordinates
+    // Define the channel we want to listen to
+    const channel = supabase
+      .channel('public:provider_profiles')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'provider_profiles' },
+        (payload) => {
+          console.log('New provider detected! Refreshing list...', payload.new);
+          // When a new provider is added, refetch the entire list
+          refetch();
+        }
+      )
+      .subscribe();
+
+    // The cleanup function is crucial to prevent memory leaks
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [refetch]); // Rerun effect if refetch function changes (it shouldn't, but it's good practice)
+
+  useEffect(() => {
+    const initializeMap = async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted') {
+          console.log('Permission to access location was denied');
+          setUserLocation(NAIROBI_COORDINATES);
+          return;
+        }
+
+        const location = await Location.getCurrentPositionAsync({});
+        setUserLocation({
+          latitude: location.coords.latitude,
+          longitude: location.coords.longitude,
+        });
+      } catch (err) {
+        console.warn('Could not get location, using fallback:', err);
         setUserLocation(NAIROBI_COORDINATES);
-        return;
+      } finally {
+        setIsMapReady(true);
       }
-      
-      getCurrentLocation();
-    } catch (err) {
-      console.warn(err);
-      // Fallback to Nairobi coordinates
-      setUserLocation(NAIROBI_COORDINATES);
-    }
-  };
-  
-  const getCurrentLocation = async () => {
-    try {
-      const location = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-        timeInterval: 15000,
-        distanceInterval: 10,
-      });
-      
-      setUserLocation({
-        latitude: location.coords.latitude,
-        longitude: location.coords.longitude,
-      });
-    } catch (error) {
-      console.log('Location error:', error);
-      // Fallback to Nairobi coordinates
-      setUserLocation(NAIROBI_COORDINATES);
-    }
-  };
+    };
+
+    initializeMap();
+  }, []);
   
   const handleProviderPress = (provider: Provider) => {
     setSelectedProvider(provider);
@@ -174,28 +180,26 @@ const SearchScreen: React.FC<Props> = ({ navigation }) => {
     <View style={styles.container}>
       <SearchBar style={{ paddingTop: insets.top + Spacing.sm, paddingBottom: Spacing.md }} />
       
-      {/* Mapbox Map View */}
       <View style={styles.mapContainer}>
-        <MapboxGL.MapView
-          ref={mapRef}
-          style={styles.mapView}
-          styleURL={MAP_STYLES.streets}
-          rotateEnabled={true}
-          pitchEnabled={true}
-        >
-          <MapboxGL.Camera
-            ref={cameraRef}
-            zoomLevel={DEFAULT_MAP_SETTINGS.zoomLevel}
-            centerCoordinate={[
-              userLocation?.longitude || NAIROBI_COORDINATES.longitude,
-              userLocation?.latitude || NAIROBI_COORDINATES.latitude
-            ]}
-            animationMode="flyTo"
-            animationDuration={2000}
-          />
-          
-          {/* User Location Marker */}
-          {userLocation && (
+        {isMapReady && userLocation ? (
+          <MapboxGL.MapView
+            ref={mapRef}
+            style={styles.mapView}
+            styleURL={MAP_STYLES.streets}
+            rotateEnabled={true}
+            pitchEnabled={true}
+          >
+            <MapboxGL.Camera
+              ref={cameraRef}
+              zoomLevel={DEFAULT_MAP_SETTINGS.zoomLevel}
+              centerCoordinate={[
+                userLocation.longitude,
+                userLocation.latitude
+              ]}
+              animationMode="flyTo"
+              animationDuration={2000}
+            />
+            
             <MapboxGL.PointAnnotation
               id="user-location"
               coordinate={[userLocation.longitude, userLocation.latitude]}
@@ -204,13 +208,16 @@ const SearchScreen: React.FC<Props> = ({ navigation }) => {
                 <View style={styles.userDot} />
               </View>
             </MapboxGL.PointAnnotation>
-          )}
-          
-          {/* Provider Markers */}
-          {providers.map((provider, index) => renderProviderMarker(provider, index))}
-        </MapboxGL.MapView>
+            
+            {providers.map((provider, index) => renderProviderMarker(provider, index))}
+          </MapboxGL.MapView>
+        ) : (
+          <View style={styles.mapLoadingContainer}>
+            <ActivityIndicator size="large" color={Colors.accent} />
+            <Text style={styles.loadingText}>Finding your location...</Text>
+          </View>
+        )}
         
-        {/* Map Controls */}
         <TouchableOpacity 
           style={styles.myLocationButton}
           onPress={() => {
@@ -227,9 +234,8 @@ const SearchScreen: React.FC<Props> = ({ navigation }) => {
         </TouchableOpacity>
       </View>
       
-      {/* Results List */}
       <View style={styles.listContainer}>
-        {loading ? (
+        {loading && providers.length === 0 ? ( // Only show initial loading spinner
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={Colors.accent} />
             <Text style={styles.loadingText}>Finding healthcare providers...</Text>
@@ -243,7 +249,7 @@ const SearchScreen: React.FC<Props> = ({ navigation }) => {
         ) : (
           <>
             <Text style={styles.resultsHeader}>
-              {providers.length} providers found near you
+              {providers.length} provider{providers.length !== 1 ? 's' : ''} found near you
             </Text>
             <FlatList
               data={providers}
@@ -266,7 +272,6 @@ const SearchScreen: React.FC<Props> = ({ navigation }) => {
               }
             />
             
-            {/* Selected Provider Details */}
             {selectedProvider && (
               <View style={styles.selectedProviderCard}>
                 <TouchableOpacity
@@ -312,15 +317,15 @@ const styles = StyleSheet.create({
   },
   mapContainer: {
     height: '35%',
-  },
-  mapView: {
-    flex: 1,
     backgroundColor: Colors.gray[200],
+  },
+  mapLoadingContainer: {
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  mapMarker: {
-    position: 'absolute',
+  mapView: {
+    flex: 1,
   },
   userLocationMarker: {
     width: 24,
@@ -329,10 +334,6 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.info + '40',
     justifyContent: 'center',
     alignItems: 'center',
-    position: 'absolute',
-    top: '50%',
-    left: '50%',
-    transform: [{translateX: -12}, {translateY: -12}]
   },
   userDot: {
     width: 12,
@@ -410,7 +411,6 @@ const styles = StyleSheet.create({
     marginTop: Spacing.xs,
     textAlign: 'center',
   },
-  // Mapbox-related styles
   markerContainer: {
     width: 32,
     height: 32,
@@ -468,7 +468,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   providerCardName: {
-    ...Typography.styles.subtitle1,
+    ...Typography.styles.h4,
     color: Colors.text.primary,
     fontWeight: '600',
   },
@@ -492,13 +492,14 @@ const styles = StyleSheet.create({
   },
   bookButton: {
     backgroundColor: Colors.accent,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.xs,
-    borderRadius: 6,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    borderRadius: 8,
   },
   bookButtonText: {
     ...Typography.styles.button,
     color: Colors.surface,
+    fontSize: 14,
   },
   closeButton: {
     position: 'absolute',

@@ -16,8 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 
 import { PatientTabsParamList } from '../../types';
 import { Colors, Typography, Spacing, Layout, Shadows } from '../../constants/theme';
-import Card from '../../components/common/Card';
-import Button from '../../components/common/Button';
+import { Card, Button, VapiWidget } from '../../components/common'; // Import VapiWidget
 import { useAuth } from '../../contexts/AuthContext';
 import { useUpcomingAppointments, useNotifications } from '../../hooks/useSupabaseData';
 
@@ -36,8 +35,9 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
   const { profile } = useAuth();
   const [currentLocation, setCurrentLocation] = useState('Nairobi, Kenya');
   const [weatherTemp, setWeatherTemp] = useState(24);
+  const [isWidgetVisible, setIsWidgetVisible] = useState(false); // State for Vapi widget visibility
 
-  // Fetch live data from Supabase
+  // ... (rest of the existing state and hooks)
   const { data: upcomingAppointments, loading: appointmentsLoading, error: appointmentsError } = useUpcomingAppointments();
   const { data: notifications, loading: notificationsLoading } = useNotifications();
 
@@ -80,9 +80,9 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
       isDisabled: true,
     },
   ];
-
-  // Format next appointment for display
-  const formatAppointmentDate = (dateStr: string) => {
+  
+  // ... (rest of the existing functions and data transformations)
+    const formatAppointmentDate = (dateStr: string) => {
     const appointmentDate = new Date(dateStr);
     const today = new Date();
     const tomorrow = new Date(today);
@@ -121,7 +121,6 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
     },
   ];
 
-  // Format recent notifications as activity
   const recentActivity = notifications?.slice(0, 3).map(notification => ({
     id: notification.id,
     action: notification.message,
@@ -138,6 +137,8 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
+        {/* ... (All existing JSX for the dashboard goes here, unchanged) ... */}
+        
         {/* Header Section */}
         <LinearGradient
           colors={[Colors.primaryLight, Colors.background]}
@@ -385,11 +386,30 @@ const PatientDashboardScreen: React.FC<Props> = ({ navigation }) => {
           </View>
         </View>
       </ScrollView>
+
+      {/* --- WIDGET IMPLEMENTATION STARTS HERE --- */}
+
+      {/* Floating Action Button to launch the AI Assistant */}
+      <TouchableOpacity
+        style={styles.fab}
+        onPress={() => setIsWidgetVisible(true)}
+      >
+        <Ionicons name="call-outline" size={28} color={Colors.text.inverse} />
+      </TouchableOpacity>
+
+      {/* Vapi Widget Modal */}
+      <VapiWidget
+        visible={isWidgetVisible}
+        onClose={() => setIsWidgetVisible(false)}
+      />
+
+      {/* --- WIDGET IMPLEMENTATION ENDS HERE --- */}
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  // ... (all existing styles for the dashboard)
   container: {
     flex: 1,
     backgroundColor: Colors.background,
@@ -696,6 +716,21 @@ const styles = StyleSheet.create({
     color: Colors.text.tertiary,
     marginTop: Spacing.xs,
     textAlign: 'center',
+  },
+
+  // --- Styles for the new Vapi Widget FAB ---
+  fab: {
+    position: 'absolute',
+    right: Spacing.lg,
+    bottom: Spacing.lg,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: Colors.accent,
+    justifyContent: 'center',
+    alignItems: 'center',
+    ...Shadows.lg,
+    elevation: 8,
   },
 });
 

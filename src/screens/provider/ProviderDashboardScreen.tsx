@@ -14,16 +14,16 @@ import { StackNavigationProp } from '@react-navigation/stack';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 
-import { ProviderTabsParamList, ProviderStackParamList } from '../../types'; // Import ProviderStackParamList
+import { ProviderStackParamList } from '../../types'; // <-- CORRECTED IMPORT
 import { Colors, Typography, Spacing, Layout, Shadows } from '../../constants/theme';
 import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
 import { useAuth } from '../../contexts/AuthContext';
 import { useProviderStats, useUpcomingAppointments, useNotifications } from '../../hooks/useSupabaseData';
 
-// Correctly type the navigation prop to include stack navigator methods like .navigate()
+// --- THIS IS THE FIX ---
 type ProviderDashboardScreenNavigationProp = StackNavigationProp<
-  ProviderStackParamList,
+  ProviderStackParamList, // Use the Stack Param List
   'ProviderTabs'
 >;
 
@@ -31,6 +31,7 @@ interface Props {
   navigation: ProviderDashboardScreenNavigationProp;
 }
 
+// ... rest of the component remains the same
 const { width: screenWidth } = Dimensions.get('window');
 
 const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
@@ -105,7 +106,7 @@ const ProviderDashboardScreen: React.FC<Props> = ({ navigation }) => {
       description: `${notifications?.filter(n => !n.is_read)?.length || 0} unread messages`,
       icon: 'chatbubbles',
       color: Colors.accent,
-      onPress: () => navigation.navigate('Messages'), // <-- CORRECTED LINE
+      onPress: () => navigation.navigate('Messages'),
       hasNotification: (notifications?.filter(n => !n.is_read)?.length || 0) > 0,
     },
     {
